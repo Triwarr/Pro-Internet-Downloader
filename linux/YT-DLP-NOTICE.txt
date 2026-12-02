@@ -1,0 +1,10 @@
+yt-dlp notice
+==============
+
+`yt-dlp` is used for YouTube page downloads and quality selection.
+The bundled binary is the official Linux release (yt-dlp_linux) from
+https://github.com/yt-dlp/yt-dlp/releases.
+
+yt-dlp is released under the Unlicense (public domain), with some
+components under their respective licenses. See the upstream repository
+for details. This copy is not modified.

@@ -1,0 +1,12 @@
+FFmpeg notice
+=============
+
+The bundled `ffmpeg` is an unmodified static build from the BtbN FFmpeg-Builds project
+(https://github.com/BtbN/FFmpeg-Builds, "linux64-gpl", master branch). It is used for HLS
+(.m3u8) and DASH (.mpd) streams and to merge video and audio.
+
+FFmpeg is licensed under the GNU GPL version 2 or later for this build. The corresponding
+source code is available from https://ffmpeg.org and the build scripts from
+https://github.com/BtbN/FFmpeg-Builds. You can replace `ffmpeg` with any compatible build
+(for example the CachyOS/Arch package: sudo pacman -S ffmpeg); keep it next to
+pro-internet-manager, in bin/, or on PATH.

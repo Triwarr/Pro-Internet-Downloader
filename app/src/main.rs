@@ -15,11 +15,43 @@ use chrono::{Local, Timelike};
 use reqwest::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 
+/// Name of a helper program: `exe!("yt-dlp")` is "yt-dlp.exe" on Windows and "yt-dlp" on Linux.
+#[cfg(windows)]
+macro_rules! exe {
+    ($name:literal) => {
+        concat!($name, ".exe")
+    };
+}
+#[cfg(not(windows))]
+macro_rules! exe {
+    ($name:literal) => {
+        $name
+    };
+}
+/// Sub-folder hint shown in messages ("bin\\" on Windows, "bin/" on Linux).
+#[cfg(windows)]
+macro_rules! bin_dir {
+    () => {
+        "bin\\"
+    };
+}
+#[cfg(not(windows))]
+macro_rules! bin_dir {
+    () => {
+        "bin/"
+    };
+}
+
 mod autostart;
 mod extras_ui;
 mod paths;
 mod pimlog;
+mod platform;
 mod theme;
+#[cfg(windows)]
+mod tray;
+#[cfg(not(windows))]
+#[path = "tray_linux.rs"]
 mod tray;
 mod ui;
 mod update;
@@ -245,8 +277,8 @@ fn short_reason(error: &str) -> String {
         (&["timed out", "timeout"], "Connection timed out"),
         (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo"], "Could not connect to the server"),
         (&["destination already exists"], "File already exists in the folder"),
-        (&["yt-dlp.exe not found"], "yt-dlp.exe is missing"),
-        (&["ffmpeg.exe is required", "ffmpeg.exe not found"], "ffmpeg.exe is missing"),
+        (&[concat!(exe!("yt-dlp"), " not found")], concat!(exe!("yt-dlp"), " is missing")),
+        (&[concat!(exe!("ffmpeg"), " is required"), concat!(exe!("ffmpeg"), " not found")], concat!(exe!("ffmpeg"), " is missing")),
         (&["could not be started"], "Helper program could not be started"),
         (&["os error 112", "no space left", "not enough space"], "Disk is full"),
         (&["os error 5", "access is denied", "permission denied"], "No write access to the folder"),
@@ -489,14 +521,14 @@ fn find_ytdlp() -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("yt-dlp.exe"));
-            candidates.push(dir.join("bin").join("yt-dlp.exe"));
+            candidates.push(dir.join(exe!("yt-dlp")));
+            candidates.push(dir.join("bin").join(exe!("yt-dlp")));
         }
     }
-    if let Ok(path) = std::env::var("PATH") {
-        for entry in path.split(';') {
-            if !entry.trim().is_empty() {
-                candidates.push(Path::new(entry).join("yt-dlp.exe"));
+    if let Some(path) = std::env::var_os("PATH") {
+        for entry in std::env::split_paths(&path) {
+            if !entry.as_os_str().is_empty() {
+                candidates.push(entry.join(exe!("yt-dlp")));
             }
         }
     }
@@ -507,14 +539,14 @@ fn find_ffmpeg() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("ffmpeg.exe"));
-            candidates.push(dir.join("bin").join("ffmpeg.exe"));
+            candidates.push(dir.join(exe!("ffmpeg")));
+            candidates.push(dir.join("bin").join(exe!("ffmpeg")));
         }
     }
-    if let Ok(path) = std::env::var("PATH") {
-        for entry in path.split(';') {
-            if !entry.trim().is_empty() {
-                candidates.push(Path::new(entry).join("ffmpeg.exe"));
+    if let Some(path) = std::env::var_os("PATH") {
+        for entry in std::env::split_paths(&path) {
+            if !entry.as_os_str().is_empty() {
+                candidates.push(entry.join(exe!("ffmpeg")));
             }
         }
     }
@@ -577,8 +609,8 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
         job.set_phase("Waiting for yt-dlp update\u{2026}");
         thread::sleep(Duration::from_millis(300));
     }
-    let ytdlp = find_ytdlp().ok_or_else(|| "yt-dlp.exe not found next to the app, in bin\\ or on PATH".to_string())?;
-    let ffmpeg = find_ffmpeg().ok_or_else(|| "ffmpeg.exe is required for YouTube merging".to_string())?;
+    let ytdlp = find_ytdlp().ok_or_else(|| concat!(exe!("yt-dlp"), " not found next to the app, in ", bin_dir!(), " or on PATH").to_string())?;
+    let ffmpeg = find_ffmpeg().ok_or_else(|| concat!(exe!("ffmpeg"), " is required for YouTube merging").to_string())?;
     // 0.2.2: real byte counts come from yt-dlp's progress lines (was a fixed 0 / 1).
     job.total.store(0, Ordering::Relaxed);
     job.done.store(0, Ordering::Relaxed);
@@ -858,7 +890,7 @@ fn stream_download(job: &Job) -> Result<(), String> {
     if job.ytdlp {
         return ytdlp_download(job);
     }
-    let ffmpeg = find_ffmpeg().ok_or_else(|| "ffmpeg.exe not found next to the app, in bin\\ or on PATH".to_string())?;
+    let ffmpeg = find_ffmpeg().ok_or_else(|| concat!(exe!("ffmpeg"), " not found next to the app, in ", bin_dir!(), " or on PATH").to_string())?;
     job.total.store(1, Ordering::Relaxed);
     job.done.store(0, Ordering::Relaxed);
     job.set_status(Status::Downloading);
@@ -1036,6 +1068,8 @@ fn download(job: &Job) -> Result<(), String> {
     let code = response.status();
     if code.is_client_error() || code.is_server_error() {
         pimlog::warn(format!("HTTP {code} for '{}' url={}", job.name, pimlog::short_url(&job.url)));
+        // Never save the server's error page as the downloaded file.
+        return Err(format!("HTTP {code}"));
     } else {
         pimlog::info(format!(
             "HTTP {code} for '{}' (content-length {})",
@@ -1478,7 +1512,7 @@ impl App {
             .folder
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var("USERPROFILE").ok().map(|p| Path::new(&p).join("Downloads")))
+            .or_else(platform::default_download_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let (api_tx, api_rx) = mpsc::channel();
         if api {
@@ -1890,7 +1924,10 @@ fn main() -> eframe::Result {
             .with_title("Pro Internet Manager")
             .with_icon(theme::window_icon_for(app.theme_kind))
             .with_inner_size([theme.layout.window_width, theme.layout.window_height])
-            .with_min_inner_size([860.0, 540.0]),
+            .with_min_inner_size([860.0, 540.0])
+            .with_app_id("pro-internet-manager"),
+        #[cfg(target_os = "linux")]
+        event_loop_builder: platform::event_loop_hook(),
         ..Default::default()
     };
     let result = eframe::run_native(

@@ -1,0 +1,5 @@
+version=0.2.5
+file=ProInternetManager-0.2.5-linux-x86_64.tar.gz
+type=full
+size=167329788
+sha256=fb8a83c60e73b732ca24ad2e23f084c8c9b7883f2696fa6a86dbcb3c0e6b8f37

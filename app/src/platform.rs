@@ -1,0 +1,183 @@
+//! Small OS helpers so the rest of the app has one code path for Windows and Linux:
+//! opening folders, files and web pages, reading the clipboard, and (Linux) the window backend.
+
+use std::path::Path;
+use std::process::Command;
+
+/// Open a folder (or a file with its default app).
+pub fn open_path(path: &Path) {
+    #[cfg(windows)]
+    let result = Command::new("explorer").arg(path).spawn();
+    #[cfg(not(windows))]
+    let result = Command::new("xdg-open").arg(path).spawn();
+    if let Err(error) = result {
+        crate::pimlog::warn(format!("Could not open {}: {error}", path.display()));
+    }
+}
+
+/// Show a file in its folder (Explorer /select on Windows; the file manager on Linux).
+pub fn open_folder_select(path: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        // org.freedesktop.FileManager1.ShowItems selects the file in Dolphin, Nautilus, Nemo, ...
+        let uri = format!("file://{}", path.display().to_string().replace(' ', "%20"));
+        let shown = Command::new("dbus-send")
+            .args([
+                "--session",
+                "--dest=org.freedesktop.FileManager1",
+                "--type=method_call",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+                &format!("array:string:{uri}"),
+                "string:",
+            ])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !shown {
+            open_path(path.parent().unwrap_or(path));
+        }
+    }
+}
+
+/// Open a web page in the default browser.
+pub fn open_url(url: &str) {
+    #[cfg(windows)]
+    let result = Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn();
+    #[cfg(not(windows))]
+    let result = Command::new("xdg-open").arg(url).spawn();
+    if let Err(error) = result {
+        crate::pimlog::warn(format!("Could not open the browser: {error}"));
+    }
+}
+
+/// Open a text file (the log) in a text editor. Returns false when nothing could be started.
+pub fn open_text_file(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        Command::new("notepad.exe").arg(path).spawn().is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("xdg-open").arg(path).spawn().is_ok()
+    }
+}
+
+/// Text on the system clipboard, if any.
+#[cfg(windows)]
+pub fn read_clipboard_text() -> Option<String> {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let mut out = None;
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        if !handle.is_null() {
+            let ptr = GlobalLock(handle) as *const u16;
+            if !ptr.is_null() {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 && len < 1 << 20 {
+                    len += 1;
+                }
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        out
+    }
+}
+
+/// Text on the system clipboard, if any (X11 and Wayland).
+#[cfg(not(windows))]
+pub fn read_clipboard_text() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
+/// True when the window runs as a native Wayland client (set by `event_loop_hook`).
+#[cfg(target_os = "linux")]
+static NATIVE_WAYLAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+
+/// Linux window backend. A Wayland client cannot hide its own window, which "close to tray"
+/// needs, so when XWayland is available (DISPLAY is set) the app uses X11. Set
+/// `PIM_WAYLAND=1` to force native Wayland (closing then minimizes instead of hiding).
+#[cfg(target_os = "linux")]
+pub fn event_loop_hook() -> Option<eframe::EventLoopBuilderHook> {
+    let has_x = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let force_wayland = std::env::var("PIM_WAYLAND").is_ok_and(|v| v == "1");
+    let use_x11 = has_x && !force_wayland;
+    let wayland = !use_x11 && has_wayland;
+    NATIVE_WAYLAND.store(wayland, std::sync::atomic::Ordering::SeqCst);
+    crate::tray::set_wayland(wayland);
+    crate::pimlog::info(format!("Window backend: {}", if use_x11 { "X11" } else if wayland { "Wayland" } else { "default" }));
+    if use_x11 {
+        Some(Box::new(|builder| {
+            use winit::platform::x11::EventLoopBuilderExtX11 as _;
+            builder.with_x11();
+        }))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn home() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+
+/// Roaming settings base: `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` (or `~/.config`) on Linux.
+pub fn config_base() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".config"))
+    }
+}
+
+/// Local (machine) data: `%LOCALAPPDATA%\ProInternetManager` on Windows,
+/// `$XDG_DATA_HOME/ProInternetManager` (or `~/.local/share/ProInternetManager`) on Linux.
+pub fn local_data_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|p| std::path::PathBuf::from(p).join("ProInternetManager"))
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".local").join("share"));
+        Some(base.join("ProInternetManager"))
+    }
+}
+
+/// Default download folder: `%USERPROFILE%\Downloads` on Windows; on Linux the XDG download
+/// folder (`xdg-user-dir DOWNLOAD`, localized on e.g. Dutch systems), else `~/Downloads`.
+pub fn default_download_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Downloads"))
+    }
+    #[cfg(not(windows))]
+    {
+        let home = home();
+        let xdg = Command::new("xdg-user-dir")
+            .arg("DOWNLOAD")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|p| !p.is_empty() && std::path::Path::new(p) != home.as_path())
+            .map(std::path::PathBuf::from);
+        Some(xdg.unwrap_or_else(|| home.join("Downloads")))
+    }
+}

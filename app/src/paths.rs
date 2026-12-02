@@ -15,11 +15,12 @@ use std::path::PathBuf;
 pub const DATA_DIR_NAME: &str = "Pro Internet Downloader";
 const LEGACY_DIR_NAME: &str = "RustDownloadManager";
 /// Files copied from the old folder (relative paths).
-const MIGRATE: [&str; 5] = ["config.json", "pim_restyle.json", "update.json", "ytdlp_update.json", "logs\\pim.log"];
+const MIGRATE: [&str; 5] = ["config.json", "pim_restyle.json", "update.json", "ytdlp_update.json", if cfg!(windows) { "logs\\pim.log" } else { "logs/pim.log" }];
 const MARKER: &str = "migrated.json";
 
+/// `%APPDATA%` on Windows, `~/.config` (XDG_CONFIG_HOME) on Linux.
 fn appdata() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    crate::platform::config_base()
 }
 
 /// `%APPDATA%\Pro Internet Downloader`

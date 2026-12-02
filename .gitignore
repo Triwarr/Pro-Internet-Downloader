@@ -12,3 +12,4 @@ installer/_preview/
 installer/payload/
 installer/payload-src/
 installer/assets/background.jpg
+linux/dist/

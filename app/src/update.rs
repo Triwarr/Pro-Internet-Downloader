@@ -29,13 +29,46 @@ use serde::{Deserialize, Serialize};
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Version file (version.txt). Never shown or logged.
 /// The published source contains placeholders: set PIM_VERSION_URL at build time for a real update source.
+#[cfg(windows)]
 pub const DEFAULT_VERSION_URL: &str = match option_env!("PIM_VERSION_URL") { Some(u) => u, None => "https://example.invalid/version.txt" };
+/// Linux: the Linux build has its own version file (Windows patches cannot be applied to it).
+#[cfg(not(windows))]
+pub const DEFAULT_VERSION_URL: &str = match option_env!("PIM_VERSION_URL") {
+    Some(u) => u,
+    None => "https://raw.githubusercontent.com/Triwarr/Pro-Internet-Downloader/main/linux/version.txt",
+};
 /// Second source for the same version.txt, used when the first one fails (empty = none). Never shown or logged.
 /// Set PIM_FALLBACK_VERSION_URL at build time.
 pub const FALLBACK_VERSION_URL: &str = match option_env!("PIM_FALLBACK_VERSION_URL") { Some(u) => u, None => "" };
 /// Download source: a link to the public download folder or file. Never shown or logged.
 /// Set PIM_DOWNLOAD_URL at build time.
+#[cfg(windows)]
 const DOWNLOAD_URL: &str = match option_env!("PIM_DOWNLOAD_URL") { Some(u) => u, None => "https://example.invalid/download/" };
+/// Linux: GitHub release assets; the file is `<DOWNLOAD_URL>v<version>-linux/<file>`.
+#[cfg(not(windows))]
+const DOWNLOAD_URL: &str = match option_env!("PIM_DOWNLOAD_URL") {
+    Some(u) => u,
+    None => "https://github.com/Triwarr/Pro-Internet-Downloader/releases/download/",
+};
+
+/// First URL tried for the update file.
+fn initial_download_url(info: &UpdateInfo) -> String {
+    #[cfg(windows)]
+    {
+        let _ = info;
+        DOWNLOAD_URL.to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        let file = info.file.trim();
+        if file.starts_with("https://") || file.starts_with("http://") {
+            return file.to_string();
+        }
+        let v = info.version.trim().trim_start_matches(['v', 'V']);
+        let name = if file.is_empty() { format!("ProInternetManager-{v}-linux-x86_64.tar.gz") } else { file.to_string() };
+        format!("{DOWNLOAD_URL}v{v}-linux/{name}")
+    }
+}
 /// Generic Google Drive hosts (no file ids), used to follow Drive share links.
 const DRIVE_HOST: &str = concat!("drive", ".google.com");
 const DOCS_HOST: &str = concat!("docs", ".google.com");
@@ -142,11 +175,7 @@ pub fn save_config(config: &UpdateConfig) {
 }
 
 pub fn updates_dir() -> PathBuf {
-    std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("ProInternetManager")
-        .join("updates")
+    crate::platform::local_data_dir().unwrap_or_else(|| std::env::temp_dir().join("ProInternetManager")).join("updates")
 }
 
 fn is_drive_id(text: &str) -> bool {
@@ -633,7 +662,9 @@ fn wanted_names(info: &UpdateInfo) -> Vec<String> {
     if !info.file.trim().is_empty() {
         names.push(info.file.trim().to_string());
     }
-    if info.is_patch() {
+    if cfg!(not(windows)) {
+        names.push(format!("ProInternetManager-{v}-linux-x86_64.tar.gz"));
+    } else if info.is_patch() {
         names.push(format!("ProInternetManager-{v}-patch.zip"));
     } else {
         names.push(format!("ProInternetManager-{v}-setup.exe"));
@@ -652,7 +683,7 @@ fn open_download(client: &reqwest::blocking::Client, info: &UpdateInfo) -> Resul
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.to_ascii_lowercase().contains("text/html"))
     };
-    let mut url = DOWNLOAD_URL.to_string();
+    let mut url = initial_download_url(info);
     let mut file_id: Option<String> = None;
     for _ in 0..5 {
         let mut response = client.get(&url).send().map_err(|e| readable(&e))?;
@@ -802,6 +833,13 @@ pub fn download_async(shared: &Shared, info: UpdateInfo, ctx: egui::Context) {
 }
 
 /// Start the downloaded installer (never silent). Zip files open the folder instead.
+#[cfg(not(windows))]
+pub fn run_installer(path: &Path) -> Result<bool, String> {
+    open_folder_select(path);
+    Ok(false)
+}
+
+#[cfg(windows)]
 pub fn run_installer(path: &Path) -> Result<bool, String> {
     let is_exe = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("msi"));
     if is_exe {
@@ -829,13 +867,13 @@ pub fn run_installer(path: &Path) -> Result<bool, String> {
 }
 
 pub fn open_folder_select(path: &Path) {
-    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    crate::platform::open_folder_select(path);
 }
 
 /// Opens a web page (only used for the browser add-on page; never for update links).
 pub fn open_url(url: &str) {
     crate::pimlog::info("Opening a web page in the browser");
-    let _ = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn();
+    crate::platform::open_url(url);
 }
 
 pub fn human_bytes(bytes: u64) -> String {
@@ -1200,10 +1238,12 @@ pub fn install_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
 }
 
+#[cfg(windows)]
 fn quote_arg(arg: &str) -> String {
     if arg.contains(' ') || arg.contains('\t') || arg.is_empty() { format!("\"{arg}\"") } else { arg.to_string() }
 }
 
+#[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -1217,7 +1257,7 @@ pub fn start_patch_apply(zip: &Path, restart_args: &[String]) -> Result<bool, St
     let exe_name = exe.file_name().and_then(|n| n.to_str()).ok_or("exe name is not valid")?.to_string();
     let dir = updates_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let updater = dir.join(format!("pim-updater-{}.exe", std::process::id()));
+    let updater = dir.join(format!("pim-updater-{}{}", std::process::id(), std::env::consts::EXE_SUFFIX));
     fs::copy(&exe, &updater).map_err(|e| format!("could not prepare the updater ({}): {e}", updater.display()))?;
     let _ = fs::remove_file(last_result_path());
     let writable = dir_writable(&target);
@@ -1242,6 +1282,17 @@ pub fn start_patch_apply(zip: &Path, restart_args: &[String]) -> Result<bool, St
         std::process::Command::new(&updater).args(&args).spawn().map_err(|e| format!("could not start the updater: {e}"))?;
         return Ok(false);
     }
+    start_elevated(&updater, &dir, &target, args)
+}
+
+#[cfg(not(windows))]
+fn start_elevated(updater: &Path, _dir: &Path, target: &Path, _args: Vec<String>) -> Result<bool, String> {
+    let _ = fs::remove_file(updater);
+    Err(format!("{} is not writable, so the update was not applied. Pro Internet Manager keeps running.", target.display()))
+}
+
+#[cfg(windows)]
+fn start_elevated(updater: &Path, dir: &Path, _target: &Path, mut args: Vec<String>) -> Result<bool, String> {
     args.push("--elevated".into());
     let params = args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>().join(" ");
     crate::pimlog::info("Update: the install folder needs administrator rights; asking Windows for permission (UAC).");
@@ -1253,7 +1304,7 @@ pub fn start_patch_apply(zip: &Path, restart_args: &[String]) -> Result<bool, St
         windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), params_w.as_ptr(), dir_w.as_ptr(), 1)
     };
     if (result as isize) <= 32 {
-        let _ = fs::remove_file(&updater);
+        let _ = fs::remove_file(updater);
         crate::pimlog::warn(format!("Update: UAC prompt refused or failed (code {})", result as isize));
         return Err("Administrator permission was not given, so the update was not applied. Pro Internet Manager keeps running.".into());
     }
@@ -1278,7 +1329,7 @@ pub fn take_last_result() -> Option<(bool, String, String)> {
         for entry in read.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("pim-updater-") && name.ends_with(".exe") && Some(&path) != own.as_ref() {
+            if name.starts_with("pim-updater-") && name.ends_with(std::env::consts::EXE_SUFFIX) && Some(&path) != own.as_ref() {
                 let _ = fs::remove_file(&path);
             }
         }
@@ -1293,6 +1344,20 @@ pub fn take_last_result() -> Option<(bool, String, String)> {
     Some((ok, version, message))
 }
 
+#[cfg(not(windows))]
+fn wait_for_pid(pid: u32, timeout: Duration) -> bool {
+    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+    let start = std::time::Instant::now();
+    while proc_dir.exists() {
+        if start.elapsed() > timeout {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+#[cfg(windows)]
 fn wait_for_pid(pid: u32, timeout: Duration) -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
@@ -1352,7 +1417,7 @@ pub fn run_updater(args: &[String]) -> i32 {
     let get = |key: &str| args.iter().find_map(|a| a.strip_prefix(key)).map(str::to_string);
     let zip = PathBuf::from(get("--apply-update=").unwrap_or_default());
     let target = PathBuf::from(get("--target=").unwrap_or_default());
-    let exe_name = get("--exe-name=").unwrap_or_else(|| "Pro Internet Manager.exe".into());
+    let exe_name = get("--exe-name=").unwrap_or_else(|| format!("Pro Internet Manager{}", std::env::consts::EXE_SUFFIX));
     let from = get("--from-version=").unwrap_or_else(|| APP_VERSION.to_string());
     let restart = args.iter().any(|a| a == "--restart");
     let elevated = args.iter().any(|a| a == "--elevated");
@@ -1392,7 +1457,7 @@ pub fn run_updater(args: &[String]) -> i32 {
     if restart {
         let started = if elevated {
             // Do not start the app with administrator rights: let Explorer start it as the user.
-            std::process::Command::new("explorer.exe").arg(&main_exe).spawn().map(|_| ())
+            if cfg!(windows) { std::process::Command::new("explorer.exe").arg(&main_exe).spawn().map(|_| ()) } else { std::process::Command::new(&main_exe).args(&restart_args).current_dir(&target).spawn().map(|_| ()) }
         } else {
             std::process::Command::new(&main_exe).args(&restart_args).current_dir(&target).spawn().map(|_| ())
         };

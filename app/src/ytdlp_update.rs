@@ -104,12 +104,12 @@ pub fn is_busy() -> bool {
 }
 
 pub fn local_bin_dir() -> Option<PathBuf> {
-    std::env::var("LOCALAPPDATA").ok().map(|p| PathBuf::from(p).join("ProInternetManager").join("bin"))
+    crate::platform::local_data_dir().map(|p| p.join("bin"))
 }
 
 /// The updated copy in %LOCALAPPDATA%\ProInternetManager\bin, when it exists.
 pub fn local_bin_ytdlp() -> Option<PathBuf> {
-    local_bin_dir().map(|d| d.join("yt-dlp.exe")).filter(|p| p.is_file())
+    local_bin_dir().map(|d| d.join(exe!("yt-dlp"))).filter(|p| p.is_file())
 }
 
 fn app_dir() -> Option<PathBuf> {
@@ -291,8 +291,8 @@ fn do_update(force_local: bool) -> Result<String, String> {
     if crate::ACTIVE_DOWNLOADS.load(Ordering::SeqCst) > 0 {
         return Err("downloads are running; try again when they are finished".into());
     }
-    let current = crate::find_ytdlp().ok_or("yt-dlp.exe not found")?;
-    let local_dir = local_bin_dir().ok_or("LOCALAPPDATA is not set")?;
+    let current = crate::find_ytdlp().ok_or(concat!(exe!("yt-dlp"), " not found"))?;
+    let local_dir = local_bin_dir().ok_or("local data folder unknown")?;
     let app = app_dir().ok_or("install folder unknown")?;
     let in_local = current.parent() == Some(local_dir.as_path());
     let in_app = current.parent() == Some(app.as_path()) || current.parent() == Some(app.join("bin").as_path());
@@ -305,8 +305,8 @@ fn do_update(force_local: bool) -> Result<String, String> {
             current.clone()
         } else {
             fs::create_dir_all(&local_dir).map_err(|e| format!("could not create {}: {e}", local_dir.display()))?;
-            let copy = local_dir.join("yt-dlp.exe");
-            fs::copy(&current, &copy).map_err(|e| format!("could not copy yt-dlp.exe to {}: {e}", local_dir.display()))?;
+            let copy = local_dir.join(exe!("yt-dlp"));
+            fs::copy(&current, &copy).map_err(|e| format!(concat!("could not copy ", exe!("yt-dlp"), " to {}: {}"), local_dir.display(), e))?;
             crate::pimlog::info(format!(
                 "yt-dlp update: {} is not writable; updating a copy in {}",
                 current.parent().unwrap_or(&app).display(),
@@ -320,8 +320,8 @@ fn do_update(force_local: bool) -> Result<String, String> {
     };
     let old = version_of(&target).unwrap_or_else(|_| "unknown".into());
     crate::pimlog::info(format!("yt-dlp update: checking {} (version {old})", target.display()));
-    let backup = target.with_file_name("yt-dlp.exe.pimbak");
-    fs::copy(&target, &backup).map_err(|e| format!("could not back up yt-dlp.exe: {e}"))?;
+    let backup = target.with_file_name(concat!(exe!("yt-dlp"), ".pimbak"));
+    fs::copy(&target, &backup).map_err(|e| format!(concat!("could not back up ", exe!("yt-dlp"), ": {}"), e))?;
     UPDATING.store(true, Ordering::SeqCst);
     let outcome = run(&target, &["-U"], Duration::from_secs(300));
     let restore = |why: &str| -> String {
@@ -339,11 +339,11 @@ fn do_update(force_local: bool) -> Result<String, String> {
             let _ = fs::remove_file(&backup);
         }
         let what = if created_copy {
-            "the yt-dlp.exe in the install folder stays in use"
+            concat!("the ", exe!("yt-dlp"), " in the install folder stays in use")
         } else if restored {
-            "previous yt-dlp.exe restored"
+            concat!("previous ", exe!("yt-dlp"), " restored")
         } else {
-            "restore FAILED, backup is yt-dlp.exe.pimbak"
+            concat!("restore FAILED, backup is ", exe!("yt-dlp"), ".pimbak")
         };
         format!("{why}; {what}")
     };
@@ -363,7 +363,7 @@ fn do_update(force_local: bool) -> Result<String, String> {
         Err(e) => return Err(restore(&format!("updated yt-dlp does not start ({e})"))),
     };
     // remove a leftover yt-dlp.exe.old from yt-dlp's own updater
-    let _ = fs::remove_file(target.with_file_name("yt-dlp.exe.old"));
+    let _ = fs::remove_file(target.with_file_name(concat!(exe!("yt-dlp"), ".old")));
     if new == old {
         if created_copy {
             // nothing changed: no need to keep a copy outside the install folder

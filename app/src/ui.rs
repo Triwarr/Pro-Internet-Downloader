@@ -98,7 +98,7 @@ impl App {
                                     });
                                     ui.add_space(8.0);
                                     let mut autostart = crate::autostart::cached();
-                                    if check_box(ui, &mut autostart, "Start with Windows").changed() {
+                                    if check_box(ui, &mut autostart, if cfg!(windows) { "Start with Windows" } else { "Start on login" }).changed() {
                                         crate::autostart::toggle(autostart);
                                     }
                                     ui.label(RichText::new("Starts minimized when you sign in, so the browser bridge is ready right away.").size(11.5).color(DIM()));
@@ -113,7 +113,7 @@ impl App {
                                         }
                                         if action_button(ui, "Open log folder", false).clicked() {
                                             let path = crate::pimlog::ensure_exists();
-                                            let _ = std::process::Command::new("explorer").arg(path.parent().unwrap_or(&path)).spawn();
+                                            crate::platform::open_path(path.parent().unwrap_or(&path));
                                         }
                                     });
                                     ui.label(
@@ -216,8 +216,8 @@ impl App {
                                             ui.label(RichText::new(path.display().to_string()).monospace().color(TEXT()));
                                         }
                                         None => {
-                                            chip(ui, ERR(), "ffmpeg.exe not found");
-                                            ui.label(RichText::new("Place ffmpeg.exe next to the Pro Internet Manager exe, in bin\\, or on PATH.").color(TEXT()));
+                                            chip(ui, ERR(), concat!(exe!("ffmpeg"), " not found"));
+                                            ui.label(RichText::new(if cfg!(windows) { "Place ffmpeg.exe next to the Pro Internet Manager exe, in bin\\, or on PATH." } else { "Place ffmpeg next to the Pro Internet Manager program, in bin/, or install it (sudo pacman -S ffmpeg)." }).color(TEXT()));
                                         }
                                     }
                                     ui.add_space(4.0);
@@ -233,8 +233,8 @@ impl App {
                                             ui.label(RichText::new(path.display().to_string()).monospace().color(TEXT()));
                                         }
                                         None => {
-                                            chip(ui, ERR(), "yt-dlp.exe not found");
-                                            ui.label(RichText::new("YouTube links need yt-dlp.exe next to the exe, in bin\\, or on PATH.").color(TEXT()));
+                                            chip(ui, ERR(), concat!(exe!("yt-dlp"), " not found"));
+                                            ui.label(RichText::new(if cfg!(windows) { "YouTube links need yt-dlp.exe next to the exe, in bin\\, or on PATH." } else { "YouTube links need yt-dlp next to the program, in bin/, or on PATH (sudo pacman -S yt-dlp)." }).color(TEXT()));
                                         }
                                     }
                                     // 0.2.2: automatic yt-dlp update (at most once per 24 h, never during downloads)
@@ -244,7 +244,7 @@ impl App {
                                         crate::ytdlp_update::set_enabled(keep);
                                     }
                                     ui.label(
-                                        RichText::new("Checks once a day at start, in the background and never while downloads run. The previous yt-dlp.exe is kept and restored if an update fails.")
+                                        RichText::new(concat!("Checks once a day at start, in the background and never while downloads run. The previous ", exe!("yt-dlp"), " is kept and restored if an update fails."))
                                             .size(11.5)
                                             .color(DIM()),
                                     );
@@ -271,7 +271,7 @@ impl App {
                                     if action_button(ui, "Open application folder", false).clicked() {
                                         if let Ok(exe) = std::env::current_exe() {
                                             if let Some(dir) = exe.parent() {
-                                                let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                                                crate::platform::open_path(std::path::Path::new(&dir));
                                             }
                                         }
                                     }
@@ -317,7 +317,7 @@ impl App {
                                     });
                                     numbered(ui, 3, "Within about 30 seconds the status above changes to Connected.");
                                     if action_button(ui, "Open Chromium extension folder", false).clicked() {
-                                        let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                                        crate::platform::open_path(std::path::Path::new(&folder));
                                     }
                                     ui.add_space(6.0);
                                     ui.label(
@@ -415,6 +415,28 @@ impl App {
         self.selected = None;
     }
 
+    /// Removes every download that ended with an error from the list, including its leftover
+    /// partial data (`.<name>.rdm`). Files that were already complete are never touched.
+    fn clear_failed(&mut self) {
+        let mut removed = 0usize;
+        for job in self.jobs.iter().filter(|job| job.status() == Status::Error) {
+            job.cancel.store(true, Ordering::SeqCst);
+            let _ = std::fs::remove_dir_all(job.dest.join(format!(".{}.rdm", job.name)));
+            removed += 1;
+        }
+        self.jobs.retain(|job| job.status() != Status::Error);
+        self.selected = None;
+        if removed > 0 {
+            crate::pimlog::info(format!("Cleared {removed} failed download(s) from the list."));
+        }
+    }
+
+    /// Downloads > "Clear finished and failed": both of the above in one click.
+    fn clear_finished_and_failed(&mut self) {
+        self.clear_failed();
+        self.clear_finished();
+    }
+
     fn menu_bar(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
         let frame = egui::Frame::new().fill(alpha(BAR(), 235)).inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 3 });
@@ -446,8 +468,19 @@ impl App {
                         self.stop_all();
                         ui.close();
                     }
-                    if ui.button("Clear finished").clicked() {
+                    ui.separator();
+                    let done = self.jobs.iter().filter(|j| j.status() == Status::Done).count();
+                    let failed = self.jobs.iter().filter(|j| j.status() == Status::Error).count();
+                    if ui.add_enabled(done > 0, egui::Button::new(format!("Clear finished ({done})"))).clicked() {
                         self.clear_finished();
+                        ui.close();
+                    }
+                    if ui.add_enabled(failed > 0, egui::Button::new(format!("Clear failed ({failed})"))).clicked() {
+                        self.clear_failed();
+                        ui.close();
+                    }
+                    if ui.add_enabled(done + failed > 0, egui::Button::new(format!("Clear finished and failed ({})", done + failed))).clicked() {
+                        self.clear_finished_and_failed();
                         ui.close();
                     }
                 });
@@ -556,8 +589,8 @@ impl App {
                             if tool_tile(ui, Icon::StopAll, "Stop all", !self.jobs.is_empty(), false, "Pause every active download") {
                                 self.stop_all();
                             }
-                            if tool_tile(ui, Icon::Sweep, "Clear done", !self.jobs.is_empty(), false, "Remove finished downloads from the list") {
-                                self.clear_finished();
+                            if tool_tile(ui, Icon::Sweep, "Clear done", !self.jobs.is_empty(), false, "Remove finished and failed downloads from the list") {
+                                self.clear_finished_and_failed();
                             }
                             tool_divider(ui);
                             if tool_tile(ui, Icon::Clock, "Scheduler", true, false, "Daily scheduler settings") {
@@ -994,7 +1027,7 @@ impl eframe::App for App {
                 }
                 "open" => {
                     if let Some(job) = self.jobs.get(index) {
-                        let _ = std::process::Command::new("explorer").arg(&job.dest).spawn();
+                        crate::platform::open_path(std::path::Path::new(&job.dest));
                     }
                 }
                 "remove" => {
@@ -1120,7 +1153,14 @@ fn numbered(ui: &mut egui::Ui, n: usize, text: &str) {
 const FIREFOX_ADDON_URL: &str = "https://addons.mozilla.org/firefox/downloads/file/5184228/87f89caacae34bb9b236-0.3.2.xpi";
 
 /// Opens the signed add-on in Firefox (falls back to the default browser).
+#[allow(unreachable_code)]
 fn open_firefox_addon() {
+    // Linux: the default browser (Firefox, Zen, LibreWolf, Floorp, ... all install the signed add-on).
+    #[cfg(not(windows))]
+    {
+        crate::update::open_url(FIREFOX_ADDON_URL);
+        return;
+    }
     let candidates = [
         std::env::var("ProgramFiles").ok().map(|p| PathBuf::from(p).join(r"Mozilla Firefox\firefox.exe")),
         std::env::var("ProgramFiles(x86)").ok().map(|p| PathBuf::from(p).join(r"Mozilla Firefox\firefox.exe")),
@@ -1144,8 +1184,8 @@ fn chromium_extension_folder() -> PathBuf {
 /// Opens pim.log in Notepad (falls back to the default app).
 pub(crate) fn open_log_file() {
     let path = crate::pimlog::ensure_exists();
-    if std::process::Command::new("notepad.exe").arg(&path).spawn().is_err() {
-        let _ = std::process::Command::new("explorer").arg(&path).spawn();
+    if !crate::platform::open_text_file(&path) {
+        crate::platform::open_path(&path);
     }
 }
 

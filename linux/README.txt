@@ -1,0 +1,46 @@
+Pro Internet Manager 0.2.5 for Linux (x86_64) - by Triwar Design
+================================================================
+
+Tested target: CachyOS / Arch (KDE Plasma, X11 and Wayland). Works on other modern
+x86_64 distributions too (glibc 2.39 or newer).
+
+Install (recommended, no root needed)
+  tar -xzf ProInternetManager-0.2.5-linux-x86_64.tar.gz
+  cd ProInternetManager-0.2.5-linux-x86_64
+  ./install.sh
+Then start "Pro Internet Manager" from the application menu (or run pro-internet-manager).
+install.sh copies the app to ~/.local/opt/pro-internet-manager, adds a menu entry and an
+icon. Run it again from a newer version to update. ./uninstall.sh removes it.
+
+Portable
+  Unpack anywhere and run ./pro-internet-manager. Keep all files together:
+  - pro-internet-manager   the app
+  - yt-dlp                 YouTube and other video sites (official yt-dlp_linux build)
+  - deno                   JavaScript runtime that yt-dlp uses
+  - ffmpeg                 merges video and audio, HLS/DASH streams
+  If you prefer the system packages, delete the bundled tools and install them:
+    sudo pacman -S yt-dlp ffmpeg deno
+
+Settings and logs: ~/.config/Pro Internet Downloader (logs/pim.log, config.json).
+yt-dlp auto-updates in place, or in ~/.local/share/ProInternetManager/bin when the app
+folder is not writable.
+
+Linux notes
+- Tray: closing the window keeps the app running in the system tray (StatusNotifierItem;
+  works out of the box on KDE Plasma; GNOME needs the "AppIndicator" extension). Without a
+  tray, closing the window exits the app.
+- The window uses X11/XWayland so "close to tray" can really hide it. To run as a native
+  Wayland window, start it with PIM_WAYLAND=1 (closing then minimizes instead of hiding).
+- Options > General > "Start on login" writes ~/.config/autostart/pro-internet-manager.desktop.
+- Only one copy runs at a time; starting it again brings the running window to the front.
+
+Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)
+- Firefox and Firefox-based browsers (Zen, LibreWolf, Floorp): Options > Browser bridge >
+  install the signed add-on from addons.mozilla.org.
+- Chromium, Chrome, Brave, Vivaldi: open chrome://extensions, turn on Developer mode,
+  "Load unpacked" and choose the chromium-extension folder in the install folder.
+
+Updates: Help > Updates checks for new Linux versions on GitHub and downloads the new
+tar.gz; unpack it and run ./install.sh.
+
+Notices: FFMPEG-NOTICE.txt, YT-DLP-NOTICE.txt, DENO-NOTICE.txt. Patch notes: patchnotes.txt.

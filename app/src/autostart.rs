@@ -3,11 +3,14 @@
 //! "<current exe>" --minimized. Only this one value is ever written or deleted.
 //! The state is read from the registry (not stored in config.json).
 
+#[cfg(windows)]
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(windows)]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
 const VALUE_NAME: &str = "ProInternetManager";
 
 /// Set by `--demo`: previews never write to the registry.
@@ -40,6 +43,7 @@ pub fn last_error() -> Option<String> {
     LAST_ERROR.lock().ok().and_then(|e| e.clone())
 }
 
+#[cfg(windows)]
 fn reg() -> Command {
     let mut command = Command::new("reg");
     #[cfg(windows)]
@@ -51,6 +55,7 @@ fn reg() -> Command {
 }
 
 /// True when the Run value exists.
+#[cfg(windows)]
 pub fn is_enabled() -> bool {
     reg()
         .args(["query", RUN_KEY, "/v", VALUE_NAME])
@@ -60,6 +65,7 @@ pub fn is_enabled() -> bool {
 }
 
 /// Enable (write the Run value) or disable (delete only that value).
+#[cfg(windows)]
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
@@ -79,6 +85,39 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
         if !out.status.success() {
             return Err(format!("reg delete failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
+    }
+    Ok(())
+}
+
+/// Linux: `~/.config/autostart/pro-internet-manager.desktop` (XDG autostart, used by KDE,
+/// GNOME, XFCE, ...). Only this one file is ever written or deleted.
+#[cfg(not(windows))]
+fn desktop_file() -> std::path::PathBuf {
+    crate::platform::config_base().join("autostart").join("pro-internet-manager.desktop")
+}
+
+/// True when the autostart entry exists.
+#[cfg(not(windows))]
+pub fn is_enabled() -> bool {
+    desktop_file().is_file()
+}
+
+/// Enable (write the autostart entry) or disable (delete only that file).
+#[cfg(not(windows))]
+pub fn set_enabled(enabled: bool) -> Result<(), String> {
+    let path = desktop_file();
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+        let exe_text = exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        let text = format!(
+            "[Desktop Entry]\nType=Application\nName=Pro Internet Manager\nComment=Download manager\nExec=\"{exe_text}\" --minimized\nIcon=pro-internet-manager\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        );
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    } else if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("could not delete {}: {e}", path.display()))?;
     }
     Ok(())
 }
