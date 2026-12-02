@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Pro Internet Manager Bridge",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Send links and media to the local Pro Internet Manager (by Triwar Design), including the current login cookies. Follows the app theme.",
   "browser_specific_settings": {
     "gecko": {
