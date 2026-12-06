@@ -1150,7 +1150,7 @@ fn numbered(ui: &mut egui::Ui, n: usize, text: &str) {
     });
 }
 
-const FIREFOX_ADDON_URL: &str = "https://addons.mozilla.org/firefox/downloads/file/5184228/87f89caacae34bb9b236-0.3.2.xpi";
+const FIREFOX_ADDON_URL: &str = "https://addons.mozilla.org/firefox/downloads/latest/pro-internet-manager-bridge/latest.xpi";
 
 /// Opens the signed add-on in Firefox (falls back to the default browser).
 #[allow(unreachable_code)]

@@ -214,7 +214,7 @@ internal static class Engine
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProInternetManager";
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public const string RunValue = "ProInternetManager";
-    public const string XpiUrl = "https://addons.mozilla.org/firefox/downloads/file/5184228/87f89caacae34bb9b236-0.3.2.xpi";
+    public const string XpiUrl = "https://addons.mozilla.org/firefox/downloads/latest/pro-internet-manager-bridge/latest.xpi";
 
     public static bool HasPayload()
     {
@@ -1499,7 +1499,7 @@ internal sealed class SetupForm : ThemedForm
 
         Card ff = CardAt(0, 96, CW, 110);
         ff.Controls.Add(Lbl("Firefox", 22, 12, 300, 26, 11.5f, Theme.Text, true));
-        ff.Controls.Add(Lbl("Signed extension from addons.mozilla.org (Pro Internet Manager Bridge 0.3.2).", 22, 40, CW - 270, 24, 9.5f, Theme.Dim, false));
+        ff.Controls.Add(Lbl("Signed extension from addons.mozilla.org (Pro Internet Manager Bridge).", 22, 40, CW - 270, 24, 9.5f, Theme.Dim, false));
         ff.Controls.Add(Link(Engine.XpiUrl, 22, 70, CW - 270, 22, Engine.XpiUrl));
         RoundButton openFf = new RoundButton("Open in Firefox", true) { Location = P(CW - 20 - 210, 32), Size = Sz(210, 46) };
         openFf.Click += delegate { OpenFirefox(); };
