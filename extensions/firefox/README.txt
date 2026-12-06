@@ -3,6 +3,10 @@ Pro Internet Manager Bridge (Firefox) - by Triwar Design
 (Restyled copy of the Rust Download Manager bridge. Same add-on id
 rust-download-manager@local, same API port 18500, works with both apps.)
 
+The signed add-on (version 0.3.4) is on addons.mozilla.org:
+https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/
+
+To load a development copy temporarily:
 1. Start Rust Download Manager (API 18500, ffmpeg present).
 2. Firefox: about:debugging#/runtime/this-firefox
 3. Load Temporary Add-on -> manifest.json.

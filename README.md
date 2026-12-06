@@ -44,7 +44,7 @@ Download the latest version from the [Releases page](https://github.com/Triwarr/
 
 **Installer (recommended):** `ProInternetManager-<version>-Setup.exe`
 - Run it and follow the steps. The default location is `C:\Program Files\Pro Internet Manager` (Windows asks for administrator permission once).
-- The browser extensions are optional components: the Chromium extension (Chrome, Edge, Brave) is placed as a folder, and the last screen links to the signed Firefox extension.
+- The browser extensions are optional components: the Chromium extension (Chrome, Edge, Brave) is placed as a folder, and the last screen links to the signed Firefox add-on on [addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/) (version 0.3.4).
 - Adds Start menu and desktop shortcuts and an entry in Installed apps, with an uninstaller.
 
 **Portable zip (alternative):** `ProInternetManager-<version>-portable.zip`
@@ -65,8 +65,12 @@ cd ProInternetManager-0.2.5-linux-x86_64
 - Or run it portable: `./pro-internet-manager` from the unpacked folder. yt-dlp, ffmpeg and Deno are included; you can also delete them and use the system packages (`sudo pacman -S yt-dlp ffmpeg deno`).
 - Settings and logs: `~/.config/Pro Internet Downloader`. Autostart ("Start on login"): `~/.config/autostart`.
 - The tray icon uses StatusNotifierItem (works out of the box on KDE Plasma; GNOME needs the AppIndicator extension).
-- The browser extensions are the same as on Windows: the signed Firefox add-on works in Firefox, Zen, LibreWolf and Floorp; the `chromium-extension` folder is included for Chrome, Brave and Chromium.
+- The browser extensions are the same as on Windows: the signed Firefox add-on ([Pro Internet Manager Bridge 0.3.4](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/)) works in Firefox, Zen, LibreWolf and Floorp; the `chromium-extension` folder is included for Chrome, Brave and Chromium.
 - Help > Updates checks `linux/version.txt` in this repository and downloads the new tar.gz; unpack it and run `./install.sh` again.
+
+## Firefox extension
+
+The signed Firefox add-on, **Pro Internet Manager Bridge 0.3.4**, is listed on [addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/). It also works in Firefox-based browsers such as Zen, LibreWolf and Floorp. The source is in `extensions/firefox/`.
 
 ## Source code
 
