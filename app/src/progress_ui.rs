@@ -29,6 +29,8 @@ pub(crate) struct Windows {
     open: HashMap<u64, WinState>,
     /// Last status seen per download: a window opens on the change to Downloading.
     last: HashMap<u64, Status>,
+    /// When a full pass was last asked for while the main window is hidden (see `progress_wake`).
+    pub(crate) wake_sent: Option<Instant>,
 }
 
 struct WinState {
@@ -65,7 +67,24 @@ impl Windows {
 }
 
 impl App {
-    /// Called every frame (also while the main window is hidden in the tray).
+    /// 0.3.1: called from `logic` while the main window is hidden or minimized. eframe then runs
+    /// no egui pass, and opening a window outside a pass panics. So when a progress window has to
+    /// open, ask for one full pass: `RequestPaintWhileHidden` makes eframe run `ui` for a hidden
+    /// window too. Once the progress window is visible, eframe keeps running `ui` by itself.
+    pub(crate) fn progress_wake(&mut self, ctx: &egui::Context) {
+        let starting = self.progress_window
+            && self.jobs.iter().any(|j| j.status() == Status::Downloading && self.progress.last.get(&j.id) != Some(&Status::Downloading));
+        if !starting && self.progress.open.is_empty() {
+            return;
+        }
+        if self.progress.wake_sent.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.progress.wake_sent = Some(Instant::now());
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
+    }
+
+    /// Called at the end of every full pass (`ui`), never from `logic`.
     pub(crate) fn progress_windows(&mut self, ctx: &egui::Context) {
         // Open a window when a download starts or resumes.
         let mut alive = Vec::with_capacity(self.jobs.len());
@@ -106,6 +125,18 @@ impl App {
                 .with_inner_size(want)
                 .with_min_inner_size([480.0, 200.0])
                 .with_icon(crate::theme::window_icon());
+            // 0.3.1: while the main window is hidden, eframe cannot create the native window of an
+            // immediate viewport (egui then panics); deferred viewports are created after the pass.
+            // So the first pass only creates the window, the next ones draw it.
+            if !ctx.embed_viewports() && !ctx.input(|i| i.raw.viewports.contains_key(&viewport)) {
+                state.height = None;
+                let bg = BG();
+                ctx.show_viewport_deferred(viewport, builder, move |ui, _| {
+                    ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
+                });
+                ctx.request_repaint();
+                continue;
+            }
             let details = &mut state.details;
             let measured = &mut state.measured;
             let opened = state.opened;

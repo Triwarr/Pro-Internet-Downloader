@@ -54,11 +54,11 @@ Download the latest version from the [Releases page](https://github.com/Triwarr/
 
 ## Linux
 
-A native Linux build (x86_64) is available as a separate release: `ProInternetManager-<version>-linux-x86_64.tar.gz` on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases) (tag `v<version>-linux`). It is built and tested for CachyOS / Arch with KDE Plasma (X11 and Wayland) and runs on other modern x86_64 distributions (glibc 2.39 or newer).
+A native Linux build (x86_64) is available as a separate release: `ProInternetManager-<version>-linux-x86_64.tar.gz` on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases) (tag `v<version>-linux`). It is made for CachyOS / Arch with KDE Plasma and should run on other modern x86_64 distributions (glibc 2.39 or newer). Automated tests run on Ubuntu 24.04 (X11).
 
 ```sh
-tar -xzf ProInternetManager-0.3.0-linux-x86_64.tar.gz
-cd ProInternetManager-0.3.0-linux-x86_64
+tar -xzf ProInternetManager-0.3.1-linux-x86_64.tar.gz
+cd ProInternetManager-0.3.1-linux-x86_64
 ./install.sh        # per-user install: ~/.local/opt, menu entry and icon, no root needed
 ```
 
@@ -104,16 +104,20 @@ Third-party components keep their own licenses: yt-dlp (Unlicense), ffmpeg (GPL)
 
 ## Patch notes
 
+### 0.3.1 (Windows and Linux)
+- Fixed: the app crashed when a download started while its main window was hidden in the tray (for example a download from the browser extension). The progress window now opens there too.
+- Includes everything from 0.3.0: a progress window for every download, downloads that use all connections, and new Clear finished / Clear failed menu items.
+
 ### 0.3.0 (Windows and Linux)
 - Every download now gets its own progress window (like IDM): address, status, size, downloaded part, transfer rate, time left and resume capability, a progress bar, Pause/Resume and Cancel, and "Show details" with the start position and progress of every connection plus a table of the connections. When the download finishes the window shows "Download complete" with Open, Open folder and Close; when it fails it shows the reason with Retry and Open log. Closing the window keeps the download running; double-click a download in the list to open it again. Options > General can turn the window and the "Download complete" view off.
 - Much faster downloads: the size of a file was read wrongly from most servers, so downloads used only one connection. They now use all connections set in Options (8 by default).
 - Downloads menu: "Clear finished", "Clear failed" and "Clear finished and failed" (with counts). The "Clear done" button now removes finished and failed downloads; failed ones also lose their leftover partial data.
 - Fixed: a server error (for example HTTP 403 or 404) was saved as the downloaded file and shown as Done; it is now reported as an error.
 - Pro Internet Manager is now free software under the GNU General Public License v3.
-- Also available for Linux (x86_64, CachyOS / Arch tested).
+- Also available for Linux (x86_64, made for CachyOS / Arch).
 
 ### Linux 0.2.5
-- First Linux build (x86_64, CachyOS / Arch tested): system tray, close to tray, single instance, start on login, browser bridge, yt-dlp auto-update and update check.
+- First Linux build (x86_64, made for CachyOS / Arch): system tray, close to tray, single instance, start on login, browser bridge, yt-dlp auto-update and update check.
 - New (all platforms): Downloads > "Clear finished", "Clear failed" and "Clear finished and failed" (with counts). The "Clear done" toolbar button now removes finished and failed downloads; failed ones also lose their leftover partial data.
 - Fixed (all platforms): a server error (for example HTTP 403 or 404) on a single-connection download was saved as the downloaded file and shown as Done; it is now reported as an error.
 

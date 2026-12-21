@@ -1,12 +1,12 @@
-# Compile check for both platforms on every push / pull request that touches the app.
-# This only checks that the app builds; release builds (with the update server URLs and the
+# Compile check (plus a tray smoke test on Windows) for both platforms on every push / pull request that touches the app.
+# Release builds (with the update server URLs and the
 # installer) are made locally with app/build-restyle.bat + installer/build.ps1 (Windows) and
 # linux/build-linux.sh (Linux).
 name: Build check
 
 on:
   push:
-    paths: ["app/**", ".github/workflows/build-check.yml"]
+    paths: ["app/**", "tests/**", ".github/workflows/build-check.yml"]
   pull_request:
     paths: ["app/**"]
   workflow_dispatch:
@@ -35,3 +35,7 @@ jobs:
           workspaces: app
       - name: Build (release)
         run: cargo build --release --locked
+      - name: Tray smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ../tests/tray_smoke_windows.ps1 -Exe (Resolve-Path target/release/rust-download-manager.exe)

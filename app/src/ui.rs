@@ -984,14 +984,15 @@ impl eframe::App for App {
             if self.auto_start {
                 self.schedule();
             }
-            // 0.3.0: progress windows stay up while the main window is in the tray.
-            self.progress_windows(ctx);
+            // 0.3.1: windows can only be created in a full pass (`ui`), never from here.
+            self.progress_wake(ctx);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.progress.wake_sent = None;
         self.ensure_assets(&ctx);
         while let Ok(request) = self.api_rx.try_recv() {
             self.add_url(request.url, request.headers, request.quality);
