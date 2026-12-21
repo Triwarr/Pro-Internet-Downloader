@@ -97,6 +97,15 @@ impl App {
                                         }
                                     });
                                     ui.add_space(8.0);
+                                    if check_box(ui, &mut self.progress_window, "Show a progress window for every download").changed() {
+                                        self.save_config();
+                                    }
+                                    ui.label(RichText::new("Opens when a download starts or resumes; double-click a download to open it again.").size(11.5).color(DIM()));
+                                    ui.add_space(4.0);
+                                    if check_box(ui, &mut self.complete_window, "Show \"Download complete\" in the progress window").changed() {
+                                        self.save_config();
+                                    }
+                                    ui.add_space(8.0);
                                     let mut autostart = crate::autostart::cached();
                                     if check_box(ui, &mut autostart, if cfg!(windows) { "Start with Windows" } else { "Start on login" }).changed() {
                                         crate::autostart::toggle(autostart);
@@ -945,6 +954,11 @@ impl App {
                     if resp.clicked() {
                         self.selected = Some(index);
                     }
+                    // 0.3.0: double-click opens the download's progress window (IDM-style).
+                    if resp.double_clicked() {
+                        self.selected = Some(index);
+                        self.progress.show(job.id);
+                    }
                 }
             });
         });
@@ -970,6 +984,8 @@ impl eframe::App for App {
             if self.auto_start {
                 self.schedule();
             }
+            // 0.3.0: progress windows stay up while the main window is in the tray.
+            self.progress_windows(ctx);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
@@ -1055,6 +1071,8 @@ impl eframe::App for App {
         self.update_prompts(&ctx);
         self.exit_dialogs(&ctx);
         self.remove_dialog(&ctx);
+        // 0.3.0: standalone progress window per active download.
+        self.progress_windows(&ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
     }
 }
@@ -1077,6 +1095,21 @@ pub(crate) fn demo_jobs(app: &mut App) {
         let job = Job::new(url, app.folder.clone(), name.to_string(), app.connections, Vec::new(), stream, ytdlp, if ytdlp { Some(1080) } else { None });
         job.total.store(total, Ordering::Relaxed);
         job.done.store(done, Ordering::Relaxed);
+        if !stream && total > 0 && matches!(status, Status::Downloading | Status::Paused) {
+            // 0.3.0: sample connections for the progress window preview.
+            let count = app.connections.max(1) as u64;
+            let chunk = total / count;
+            let segs: Vec<Segment> = (0..count)
+                .map(|i| {
+                    let len = if i + 1 == count { total - chunk * i } else { chunk };
+                    let seg = Segment::new(chunk * i, len, (done / count).min(len) * (90 + (i * 7) % 20) / 100);
+                    seg.set(if status == Status::Paused { SEG_STOPPED } else { SEG_RECEIVING });
+                    seg
+                })
+                .collect();
+            job.resumable.store(1, Ordering::Relaxed);
+            job.set_segments(segs);
+        }
         job.set_status(status);
         if status == Status::Error {
             job.set_error("demo: connection refused".into());
@@ -1087,6 +1120,11 @@ pub(crate) fn demo_jobs(app: &mut App) {
     thread::spawn(move || loop {
         for (n, job) in animated.iter().enumerate() {
             job.done.fetch_add(if n == 0 { 1_480_000 } else { 260_000 }, Ordering::Relaxed);
+            let segs = job.segments();
+            let count = segs.len().max(1) as u64;
+            for seg in &segs {
+                seg.done.fetch_add(1_480_000 / count, Ordering::Relaxed);
+            }
         }
         thread::sleep(Duration::from_millis(100));
     });

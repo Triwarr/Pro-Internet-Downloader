@@ -1,6 +1,6 @@
 # Pro Internet Downloader
 
-Pro Internet Manager (by Triwar Design) is a fast, modern download manager for Windows and Linux. It downloads regular files and videos from sites such as YouTube, and picks up links straight from your browser with the "Pro Internet Manager Bridge" extension. Downloads (installer and portable zip) are on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases). The source code is in this repository for viewing (see [Source code](#source-code) and [License](#license)).
+Pro Internet Manager (by Triwar Design) is a fast, modern download manager for Windows and Linux. It downloads regular files and videos from sites such as YouTube, and picks up links straight from your browser with the "Pro Internet Manager Bridge" extension. Downloads (installer and portable zip) are on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases). It is free software under the GNU General Public License v3 (see [Source code](#source-code) and [License](#license)).
 
 ## What it does
 
@@ -57,8 +57,8 @@ Download the latest version from the [Releases page](https://github.com/Triwarr/
 A native Linux build (x86_64) is available as a separate release: `ProInternetManager-<version>-linux-x86_64.tar.gz` on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases) (tag `v<version>-linux`). It is built and tested for CachyOS / Arch with KDE Plasma (X11 and Wayland) and runs on other modern x86_64 distributions (glibc 2.39 or newer).
 
 ```sh
-tar -xzf ProInternetManager-0.2.5-linux-x86_64.tar.gz
-cd ProInternetManager-0.2.5-linux-x86_64
+tar -xzf ProInternetManager-0.3.0-linux-x86_64.tar.gz
+cd ProInternetManager-0.3.0-linux-x86_64
 ./install.sh        # per-user install: ~/.local/opt, menu entry and icon, no root needed
 ```
 
@@ -96,9 +96,21 @@ Build the installer: run `installer\build.ps1` in PowerShell after building the 
 
 ## License
 
-Copyright (c) Triwar Design. All rights reserved. The source code is published for viewing only; using, copying, modifying or distributing it requires written permission. See [LICENSE](LICENSE).
+Copyright (C) Triwar Design.
+
+Pro Internet Manager is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text of the GNU GPL v3.
+
+Third-party components keep their own licenses: yt-dlp (Unlicense), ffmpeg (GPL), Deno (MIT) and the Rust crates listed in `app/Cargo.lock`.
 
 ## Patch notes
+
+### 0.3.0 (Windows and Linux)
+- Every download now gets its own progress window (like IDM): address, status, size, downloaded part, transfer rate, time left and resume capability, a progress bar, Pause/Resume and Cancel, and "Show details" with the start position and progress of every connection plus a table of the connections. When the download finishes the window shows "Download complete" with Open, Open folder and Close; when it fails it shows the reason with Retry and Open log. Closing the window keeps the download running; double-click a download in the list to open it again. Options > General can turn the window and the "Download complete" view off.
+- Much faster downloads: the size of a file was read wrongly from most servers, so downloads used only one connection. They now use all connections set in Options (8 by default).
+- Downloads menu: "Clear finished", "Clear failed" and "Clear finished and failed" (with counts). The "Clear done" button now removes finished and failed downloads; failed ones also lose their leftover partial data.
+- Fixed: a server error (for example HTTP 403 or 404) was saved as the downloaded file and shown as Done; it is now reported as an error.
+- Pro Internet Manager is now free software under the GNU General Public License v3.
+- Also available for Linux (x86_64, CachyOS / Arch tested).
 
 ### Linux 0.2.5
 - First Linux build (x86_64, CachyOS / Arch tested): system tray, close to tray, single instance, start on login, browser bridge, yt-dlp auto-update and update check.

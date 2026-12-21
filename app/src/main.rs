@@ -47,6 +47,7 @@ mod extras_ui;
 mod paths;
 mod pimlog;
 mod platform;
+mod progress_ui;
 mod theme;
 #[cfg(windows)]
 mod tray;
@@ -103,7 +104,40 @@ struct Job {
     ext_speed: Arc<AtomicU64>,
     ext_eta: Arc<AtomicU64>,
     phase: Arc<Mutex<String>>,
+    /// 0.3.0: stable id (progress window per download).
+    id: u64,
+    /// 0.3.0: the connections of a plain HTTP download (empty for streams / yt-dlp).
+    segments: Arc<Mutex<Vec<Segment>>>,
+    /// 0.3.0: resume capability from the probe: 0 unknown, 1 yes, 2 no.
+    resumable: Arc<std::sync::atomic::AtomicU8>,
 }
+
+/// 0.3.0: one connection of a download: its byte range and live state.
+#[derive(Clone)]
+pub(crate) struct Segment {
+    pub(crate) start: u64,
+    /// Length of the range; 0 = unknown (single connection without a known size).
+    pub(crate) len: u64,
+    pub(crate) done: Arc<AtomicU64>,
+    pub(crate) state: Arc<std::sync::atomic::AtomicU8>,
+}
+
+pub(crate) const SEG_CONNECTING: u8 = 0;
+pub(crate) const SEG_RECEIVING: u8 = 1;
+pub(crate) const SEG_FINISHED: u8 = 2;
+pub(crate) const SEG_STOPPED: u8 = 3;
+pub(crate) const SEG_FAILED: u8 = 4;
+
+impl Segment {
+    fn new(start: u64, len: u64, done: u64) -> Self {
+        Self { start, len, done: Arc::new(AtomicU64::new(done)), state: Arc::new(std::sync::atomic::AtomicU8::new(SEG_CONNECTING)) }
+    }
+    fn set(&self, state: u8) {
+        self.state.store(state, Ordering::Relaxed);
+    }
+}
+
+static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
 
 struct Sample {
     at: Instant,
@@ -131,6 +165,27 @@ impl Job {
             ext_speed: Arc::new(AtomicU64::new(0)),
             ext_eta: Arc::new(AtomicU64::new(u64::MAX)),
             phase: Arc::new(Mutex::new(String::new())),
+            id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
+            segments: Arc::new(Mutex::new(Vec::new())),
+            resumable: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+        }
+    }
+
+    pub(crate) fn segments(&self) -> Vec<Segment> {
+        self.segments.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set_segments(&self, list: Vec<Segment>) {
+        *self.segments.lock().unwrap_or_else(|e| e.into_inner()) = list;
+    }
+
+    /// Marks every connection that is still busy as stopped (pause) or failed.
+    fn end_segments(&self, state: u8) {
+        for seg in self.segments() {
+            let now = seg.state.load(Ordering::Relaxed);
+            if now == SEG_CONNECTING || now == SEG_RECEIVING {
+                seg.set(state);
+            }
         }
     }
 
@@ -342,7 +397,14 @@ fn probe(client: &reqwest::blocking::Client, url: &str, headers: &[(String, Stri
     let mut len = None;
     let mut ranges = false;
     if let Ok(response) = with_headers(client.head(url), headers).send() {
-        len = response.content_length();
+        // 0.3.0: for HEAD, `content_length()` is the (empty) body, always 0. Read the header,
+        // otherwise every download lost its size and ran on a single connection.
+        len = response
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|l| *l > 0 && response.status().is_success());
         ranges = response
             .headers()
             .get(reqwest::header::ACCEPT_RANGES)
@@ -430,6 +492,7 @@ fn unique_path(dest: &Path, name: &str) -> PathBuf {
 fn start(job: &Job) {
     job.cancel.store(false, Ordering::SeqCst);
     job.set_error(String::new());
+    job.set_segments(Vec::new());
     job.set_status(Status::Downloading);
     pimlog::info(format!(
         "Download start: '{}' kind={} url={} connections={} quality={} headers=[{}]",
@@ -448,6 +511,7 @@ fn start(job: &Job) {
         ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
         match result {
             Ok(()) => {
+                job.end_segments(SEG_STOPPED);
                 let secs = started.elapsed().as_secs_f64();
                 match job.status() {
                     Status::Paused => pimlog::info(format!(
@@ -472,6 +536,7 @@ fn start(job: &Job) {
                     started.elapsed().as_secs_f64(),
                     pimlog::scrub_with(&error, &secrets)
                 ));
+                job.end_segments(SEG_FAILED);
                 job.set_error(error);
                 job.set_status(Status::Error);
             }
@@ -966,6 +1031,7 @@ fn download(job: &Job) -> Result<(), String> {
         probe.len.map(|l| format!("{l} bytes")).unwrap_or_else(|| "unknown".into()),
         probe.ranges
     ));
+    job.resumable.store(if probe.ranges { 1 } else { 2 }, Ordering::Relaxed);
     let final_path = job.dest.join(&job.name);
     let part_dir = job.dest.join(format!(".{}.rdm", job.name));
     fs::create_dir_all(&part_dir).map_err(|e| e.to_string())?;
@@ -987,8 +1053,18 @@ fn download(job: &Job) -> Result<(), String> {
             }
         }
         job.done.store(existing_total, Ordering::Relaxed);
+        let segments: Vec<Segment> = ranges
+            .iter()
+            .enumerate()
+            .map(|(index, (start, end))| {
+                let have = fs::metadata(part_dir.join(format!("part{index}"))).map(|m| m.len()).unwrap_or(0);
+                Segment::new(*start, end - start, have.min(end - start))
+            })
+            .collect();
+        job.set_segments(segments.clone());
         let mut handles = Vec::new();
         for (index, (start, end)) in ranges.into_iter().enumerate() {
+            let seg = segments[index].clone();
             let client = client.clone();
             let url = job.url.clone();
             let headers = job.headers.clone();
@@ -996,34 +1072,44 @@ fn download(job: &Job) -> Result<(), String> {
             let done = job.done.clone();
             let cancel = job.cancel.clone();
             handles.push(thread::spawn(move || -> Result<(), String> {
-                let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-                let size = end.saturating_sub(start);
-                if existing >= size {
-                    return Ok(());
-                }
-                let from = start + existing;
-                let response = with_headers(client.get(&url), &headers)
-                    .header(reqwest::header::RANGE, format!("bytes={from}-{}", end - 1))
-                    .send()
-                    .map_err(|e| e.to_string())?;
-                if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                    return Err(format!("server ignored range request (HTTP {})", response.status()));
-                }
-                let mut file = OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?;
-                let mut response = response;
-                let mut buffer = vec![0u8; CHUNK];
-                loop {
-                    if cancel.load(Ordering::SeqCst) {
+                let result = (|| -> Result<(), String> {
+                    let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                    let size = end.saturating_sub(start);
+                    if existing >= size {
                         return Ok(());
                     }
-                    let count = response.read(&mut buffer).map_err(|e| e.to_string())?;
-                    if count == 0 {
-                        break;
+                    let from = start + existing;
+                    let response = with_headers(client.get(&url), &headers)
+                        .header(reqwest::header::RANGE, format!("bytes={from}-{}", end - 1))
+                        .send()
+                        .map_err(|e| e.to_string())?;
+                    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                        return Err(format!("server ignored range request (HTTP {})", response.status()));
                     }
-                    file.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
-                    done.fetch_add(count as u64, Ordering::Relaxed);
-                }
-                Ok(())
+                    seg.set(SEG_RECEIVING);
+                    let mut file = OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?;
+                    let mut response = response;
+                    let mut buffer = vec![0u8; CHUNK];
+                    loop {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Ok(());
+                        }
+                        let count = response.read(&mut buffer).map_err(|e| e.to_string())?;
+                        if count == 0 {
+                            break;
+                        }
+                        file.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
+                        done.fetch_add(count as u64, Ordering::Relaxed);
+                        seg.done.fetch_add(count as u64, Ordering::Relaxed);
+                    }
+                    Ok(())
+                })();
+                seg.set(match (&result, cancel.load(Ordering::SeqCst)) {
+                    (Err(_), _) => SEG_FAILED,
+                    (Ok(()), true) => SEG_STOPPED,
+                    (Ok(()), false) => SEG_FINISHED,
+                });
+                result
             }));
         }
         for handle in handles {
@@ -1060,6 +1146,8 @@ fn download(job: &Job) -> Result<(), String> {
     let part = part_dir.join("single.part");
     let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     job.done.store(existing, Ordering::Relaxed);
+    let seg = Segment::new(0, total, existing);
+    job.set_segments(vec![seg.clone()]);
     let mut request = with_headers(client.get(&job.url), &job.headers);
     if existing > 0 && probe.ranges {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
@@ -1090,9 +1178,11 @@ fn download(job: &Job) -> Result<(), String> {
     } else {
         File::create(&part).map_err(|e| e.to_string())?
     };
+    seg.set(SEG_RECEIVING);
     let mut buffer = vec![0u8; CHUNK];
     loop {
         if job.cancel.load(Ordering::SeqCst) {
+            seg.set(SEG_STOPPED);
             job.set_status(Status::Paused);
             return Ok(());
         }
@@ -1102,7 +1192,9 @@ fn download(job: &Job) -> Result<(), String> {
         }
         file.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
         job.done.fetch_add(count as u64, Ordering::Relaxed);
+        seg.done.fetch_add(count as u64, Ordering::Relaxed);
     }
+    seg.set(SEG_FINISHED);
     file.flush().map_err(|e| e.to_string())?;
     drop(file);
     if final_path.exists() {
@@ -1138,6 +1230,11 @@ struct Config {
     schedule_start: Option<String>,
     schedule_stop: Option<String>,
     theme: Option<ThemeKind>,
+    /// 0.3.0: progress window per active download, and its "Download complete" view.
+    #[serde(default)]
+    progress_window: Option<bool>,
+    #[serde(default)]
+    complete_window: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1207,6 +1304,10 @@ struct App {
     // 0.2.2: "Test connection" result (Options > Browser bridge, Help > Updates).
     conn_test: extras_ui::ConnShared,
     conn_test_autostart: bool,
+    /// 0.3.0: progress windows (see progress_ui.rs).
+    progress_window: bool,
+    complete_window: bool,
+    progress: progress_ui::Windows,
 }
 
 struct Incoming {
@@ -1560,6 +1661,9 @@ impl App {
             updated_prompt: None,
             conn_test: extras_ui::conn_new_shared(),
             conn_test_autostart: false,
+            progress_window: config.progress_window.unwrap_or(true),
+            complete_window: config.complete_window.unwrap_or(true),
+            progress: progress_ui::Windows::default(),
         }
     }
 
@@ -1573,6 +1677,8 @@ impl App {
             schedule_start: Some(self.schedule_start.clone()),
             schedule_stop: Some(self.schedule_stop.clone()),
             theme: Some(self.theme_kind),
+            progress_window: Some(self.progress_window),
+            complete_window: Some(self.complete_window),
         };
         if let Ok(path) = config_path() {
             if let Some(parent) = path.parent() {

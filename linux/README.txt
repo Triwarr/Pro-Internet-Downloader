@@ -1,12 +1,12 @@
-Pro Internet Manager 0.2.5 for Linux (x86_64) - by Triwar Design
+Pro Internet Manager 0.3.0 for Linux (x86_64) - by Triwar Design
 ================================================================
 
 Tested target: CachyOS / Arch (KDE Plasma, X11 and Wayland). Works on other modern
 x86_64 distributions too (glibc 2.39 or newer).
 
 Install (recommended, no root needed)
-  tar -xzf ProInternetManager-0.2.5-linux-x86_64.tar.gz
-  cd ProInternetManager-0.2.5-linux-x86_64
+  tar -xzf ProInternetManager-0.3.0-linux-x86_64.tar.gz
+  cd ProInternetManager-0.3.0-linux-x86_64
   ./install.sh
 Then start "Pro Internet Manager" from the application menu (or run pro-internet-manager).
 install.sh copies the app to ~/.local/opt/pro-internet-manager, adds a menu entry and an
@@ -43,4 +43,5 @@ Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)
 Updates: Help > Updates checks for new Linux versions on GitHub and downloads the new
 tar.gz; unpack it and run ./install.sh.
 
+License: GNU General Public License v3 or later (LICENSE.txt).
 Notices: FFMPEG-NOTICE.txt, YT-DLP-NOTICE.txt, DENO-NOTICE.txt. Patch notes: patchnotes.txt.
