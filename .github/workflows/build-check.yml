@@ -1,5 +1,5 @@
 # Compile check (plus a tray smoke test on Windows) for both platforms on every push / pull request that touches the app.
-# Release builds: release-windows.yml (Windows) and linux/build-linux.sh (Linux).
+# Release builds: see release.yml.
 name: Build check
 
 on:

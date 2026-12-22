@@ -1,0 +1,100 @@
+# Builds, tests and publishes a complete release for Windows and Linux; no Windows PC needed.
+# 1. Set the version in app/Cargo.toml, installer/InstallerPIM.cs and app/patchnotes.txt.
+# 2. Start this workflow: Actions tab > Release > Run workflow, or change installer/release-request.txt.
+# It builds the version on main. An existing release of the same version gets the new files.
+# Nothing is published unless every test passes. The Windows tools and background picture come from
+# the published 0.2.5 Setup. `patch=no` in the request: ffmpeg, deno, yt-dlp or the extension changed,
+# so users need the full package.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["installer/release-request.txt"]
+
+permissions:
+  contents: read
+
+env:
+  PREVIOUS: "0.2.5"
+  PREVIOUS_SHA256: d4f34f0e5f757c52aca20fb3b153d3b3efc3d8b399a15f48f01fd428c7165432
+
+concurrency: release
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Get the previous official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force C:\previous | Out-Null
+          gh release download "v$env:PREVIOUS" -R $env:GITHUB_REPOSITORY -p "*-Setup.exe" -D C:\previous
+          $setup = "C:\previous\ProInternetManager-$env:PREVIOUS-Setup.exe"
+          if ((Get-FileHash $setup).Hash -ne $env:PREVIOUS_SHA256) { throw 'Unexpected previous Setup' }
+      - name: Build the app
+        run: |
+          $rc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\rc.exe' | Sort-Object FullName | Select-Object -Last 1
+          if (-not $rc) { throw 'rc.exe not found' }
+          $env:RC_EXE = $rc.FullName
+          cargo build --release --locked --manifest-path app/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Build failed' }
+      - name: Build Setup and zips
+        run: installer/build-release.ps1 -AppExe app/target/release/rust-download-manager.exe -PreviousSetup "C:\previous\ProInternetManager-$env:PREVIOUS-Setup.exe" -From $env:PREVIOUS
+      - name: Test the release
+        run: |
+          $v = [regex]::Match((Get-Content app/Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          tests/release_windows.ps1 -Dist installer/dist -PreviousSetup "C:\previous\ProInternetManager-$env:PREVIOUS-Setup.exe" -Version $v -From $env:PREVIOUS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: installer/dist/*
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libdbus-1-dev imagemagick xvfb libgl1-mesa-dri libegl1 mesa-vulkan-drivers
+      - run: linux/build-linux.sh
+      - name: Test the package
+        run: |
+          V="$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)"
+          dbus-run-session -- xvfb-run -a tests/release_linux.sh "linux/dist/ProInternetManager-$V-linux-x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: |
+            linux/dist/*.tar.gz
+            linux/dist/*.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PATCH=yes; grep -q '^patch=no' installer/release-request.txt && PATCH=no
+          installer/publish-release.sh /tmp/files/windows-release /tmp/files/linux-release "$PATCH"

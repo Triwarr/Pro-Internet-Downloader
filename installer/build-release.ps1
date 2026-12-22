@@ -1,5 +1,5 @@
 # Builds the complete Windows release into installer\dist: Setup.exe, portable zip, full zip and
-# patch zip (in-app update). Used by .github/workflows/release-windows.yml.
+# patch zip (in-app update). Used by .github/workflows/release.yml.
 # Needs: the built app, and the previous official Setup.exe (for the tools and the background).
 param([Parameter(Mandatory)][string]$AppExe, [Parameter(Mandatory)][string]$PreviousSetup, [string]$From = '0.2.5')
 $ErrorActionPreference = 'Stop'
