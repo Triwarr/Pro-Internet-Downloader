@@ -1,5 +1,5 @@
 version=0.3.1
 file=ProInternetManager-0.3.1-linux-x86_64.tar.gz
 type=full
-size=169109063
-sha256=9c6ca2e598ff51401bd9657f73260391fdb8dcc2081cea6ebd44642358653cbb
+size=169048626
+sha256=973b1e23e6cd6eb7e07e782f1ae4ea13d489f7b245027255346ef3ec059347c3
