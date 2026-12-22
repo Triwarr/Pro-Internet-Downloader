@@ -66,7 +66,8 @@ cd ProInternetManager-0.3.1-linux-x86_64
 - Settings and logs: `~/.config/Pro Internet Downloader`. Autostart ("Start on login"): `~/.config/autostart`.
 - The tray icon uses StatusNotifierItem (works out of the box on KDE Plasma; GNOME needs the AppIndicator extension).
 - The browser extensions are the same as on Windows: the signed Firefox add-on ([Pro Internet Manager Bridge](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/)) works in Firefox, Zen, LibreWolf and Floorp; the `chromium-extension` folder is included for Chrome, Brave and Chromium.
-- Help > Updates checks `linux/version.txt` in this repository and downloads the new tar.gz; unpack it and run `./install.sh` again.
+- Updates: the app checks the releases in this repository at every start. **Update**, then **Apply update**, replaces and restarts the app. If a version also changes the bundled tools, it downloads the full tar.gz: unpack it and run `./install.sh` again.
+- The first Linux 0.3.1 and older cannot install updates themselves; install the current package once by hand.
 
 ## Firefox extension
 
@@ -77,7 +78,7 @@ The signed Firefox add-on, **Pro Internet Manager Bridge**, is listed on [addons
 | Folder | Contents |
 | --- | --- |
 | `app/` | The app (Rust, egui), shared by Windows and Linux: `src/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `build-restyle.bat`, icons in `assets/`. Linux-only code: `src/tray_linux.rs`; OS helpers: `src/platform.rs` |
-| `linux/` | Linux packaging: `build-linux.sh`, `install.sh`, `uninstall.sh`, README and notices, and `version.txt` (update source of the Linux build) |
+| `linux/` | Linux packaging: `build-linux.sh`, `install.sh`, `uninstall.sh`, README and notices, and `version.txt` (update source of older Linux versions) |
 | `extensions/firefox/` | Source of the Firefox extension "Pro Internet Manager Bridge" |
 | `extensions/chromium/` | Source of the Chromium extension (Chrome, Edge, Brave) |
 | `installer/` | Source of the Windows installer (`InstallerPIM.cs`, C# / WinForms) and its build script `build.ps1` |
@@ -88,9 +89,9 @@ Build the app (Windows):
 2. `cd app` and run `cargo build --release`, or run `build-restyle.bat`, which builds and copies the result to `Pro Internet Manager_restyle.exe` (log in `build.log`). Optional variables such as `VCVARS`, `PIM_SDKROOT` and `CARGO` are described at the top of the script.
 3. yt-dlp, ffmpeg and Deno are not in this repository. Put `yt-dlp.exe`, `ffmpeg.exe` and `deno.exe` next to the built exe.
 
-Update source: the published source contains placeholders for the update links (`https://example.invalid/...`), so a build from this repository does not find updates. To use your own update source, set `PIM_VERSION_URL` (link to a `version.txt`), and optionally `PIM_FALLBACK_VERSION_URL` and `PIM_DOWNLOAD_URL`, as environment variables when you build. The official releases have their own update source.
+Update source: at every start the app reads the releases of this repository and offers the newest one for its system: tag `v<version>` for Windows, `v<version>-linux` for Linux. If a release has a `-patch.zip`, the app installs it itself; otherwise it downloads the Setup or tar.gz. Attach a patch only when nothing but the app changed. For your own fork, set `PIM_VERSION_URL` to `https://api.github.com/repos/<owner>/<repo>/releases` when you build.
 
-Build the Linux release (on Linux): install Rust (stable) and ImageMagick, then run `linux/build-linux.sh`. It builds the app, downloads yt-dlp, ffmpeg and Deno, and writes `linux/dist/ProInternetManager-<version>-linux-x86_64.tar.gz` plus the lines for `linux/version.txt`. On CachyOS / Arch: `sudo pacman -S rustup imagemagick unzip && rustup default stable`.
+Build the Linux release (on Linux): install Rust (stable) and ImageMagick, then run `linux/build-linux.sh`. It builds the app, downloads yt-dlp, ffmpeg and Deno, and writes `linux/dist/ProInternetManager-<version>-linux-x86_64.tar.gz` and a small `-patch.zip` for the built-in updater. On CachyOS / Arch: `sudo pacman -S rustup imagemagick unzip && rustup default stable`.
 
 Build the complete official Windows release without a Windows PC: run the "Windows release" workflow in the Actions tab. It builds and tests the Setup, portable zip, full zip and in-app update patch, and offers them as the artifact `windows-release`.
 
@@ -109,6 +110,9 @@ Third-party components keep their own licenses: yt-dlp (Unlicense), ffmpeg (GPL)
 ### 0.3.1 (Windows and Linux)
 - Fixed: the app crashed when a download started while its main window was hidden in the tray (for example a download from the browser extension). The progress window now opens there too.
 - Includes everything from 0.3.0: a progress window for every download, downloads that use all connections, and new Clear finished / Clear failed menu items.
+- Updates now come straight from the releases on GitHub, on Windows and Linux; the app looks for a new one at every start.
+- New: Help > "Sync with latest GitHub version" checks, downloads, installs and restarts in one click, for when you skipped an update.
+- Linux: the app can now install updates itself (Update, then Apply update) and restarts afterwards.
 
 ### 0.3.0 (Windows and Linux)
 - Every download now gets its own progress window (like IDM): address, status, size, downloaded part, transfer rate, time left and resume capability, a progress bar, Pause/Resume and Cancel, and "Show details" with the start position and progress of every connection plus a table of the connections. When the download finishes the window shows "Download complete" with Open, Open folder and Close; when it fails it shows the reason with Retry and Open log. Closing the window keeps the download running; double-click a download in the list to open it again. Options > General can turn the window and the "Download complete" view off.

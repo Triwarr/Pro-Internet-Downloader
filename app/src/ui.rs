@@ -504,6 +504,10 @@ impl App {
                         self.open_updates(&ctx, true);
                         ui.close();
                     }
+                    if ui.button("Sync with latest GitHub version").on_hover_text("Downloads and installs the latest version now and restarts the app").clicked() {
+                        self.sync_latest(&ctx);
+                        ui.close();
+                    }
                     if ui.button("About").clicked() {
                         self.settings_tab = SettingsTab::About;
                         self.settings_open = true;

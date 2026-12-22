@@ -40,8 +40,10 @@ Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)
 - Chromium, Chrome, Brave, Vivaldi: open chrome://extensions, turn on Developer mode,
   "Load unpacked" and choose the chromium-extension folder in the install folder.
 
-Updates: Help > Updates checks for new Linux versions on GitHub and downloads the new
-tar.gz; unpack it and run ./install.sh.
+Updates: the app checks GitHub at every start. Click Update, then Apply update: it closes,
+replaces itself (the old version is kept in _backup_<version>) and starts again. When a new
+version also changes the bundled tools it downloads the full tar.gz instead: exit the app,
+unpack the file and run ./install.sh.
 
 License: GNU General Public License v3 or later (LICENSE.txt).
 Notices: FFMPEG-NOTICE.txt, YT-DLP-NOTICE.txt, DENO-NOTICE.txt. Patch notes: patchnotes.txt.

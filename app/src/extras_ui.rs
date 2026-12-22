@@ -274,6 +274,47 @@ impl App {
         }
     }
 
+    /// Help > "Sync with latest GitHub version": check, download, install and restart in one click.
+    pub(crate) fn sync_latest(&mut self, ctx: &egui::Context) {
+        self.updates_open = true;
+        if !matches!(update::get(&self.update_state), Phase::Checking | Phase::Downloading { .. }) {
+            crate::pimlog::info("Sync with latest GitHub version: started by the user");
+            self.sync_now = true;
+            update::sync_async(&self.update_state, self.update_url_text.trim().to_string(), ctx.clone());
+        }
+    }
+
+    /// Second half of the sync: install as soon as the download is there. With active downloads
+    /// the user decides when to restart (Apply update).
+    fn sync_step(&mut self) {
+        match update::get(&self.update_state) {
+            Phase::Checking | Phase::Downloading { .. } => {}
+            Phase::Downloaded { info, path } if info.is_patch() => {
+                self.sync_now = false;
+                if self.jobs.iter().any(|j| j.status() == Status::Downloading) {
+                    self.status = "Update ready. Click Apply update when your downloads are finished.".into();
+                } else {
+                    self.apply_update(&info, &path);
+                }
+            }
+            _ => self.sync_now = false,
+        }
+    }
+
+    fn apply_update(&mut self, info: &update::UpdateInfo, path: &std::path::Path) {
+        match update::start_patch_apply(path, &[]) {
+            Ok(elevated) => {
+                self.stop_all_for_exit();
+                self.status = format!("Applying update {}{}...", info.version, if elevated { " (as administrator)" } else { "" });
+                self.exit_now = true;
+            }
+            Err(error) => {
+                crate::pimlog::error(format!("Update: {error}"));
+                self.status = error;
+            }
+        }
+    }
+
     /// Small hint in the menu bar when the startup check found an update.
     pub(crate) fn update_badge(&mut self, ui: &mut egui::Ui) {
         if let Phase::Available(info) = update::get(&self.update_state) {
@@ -285,6 +326,9 @@ impl App {
     }
 
     pub(crate) fn updates_window(&mut self, ctx: &egui::Context) {
+        if self.sync_now {
+            self.sync_step();
+        }
         if !self.updates_open {
             return;
         }
@@ -319,7 +363,7 @@ impl App {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Nothing is installed until you click Apply update.").size(11.0).color(DIM()));
+                    ui.label(RichText::new("Nothing is installed until you click Apply update or use Sync.").size(11.0).color(DIM()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if action_button(ui, "Close", false).clicked() {
                             close = true;
@@ -403,23 +447,17 @@ impl App {
                     ui.horizontal(|ui| {
                         if action_button(ui, "Apply update", true).clicked() {
                             crate::pimlog::info(format!("Update: user clicked Apply update ({})", info.version));
-                            match update::start_patch_apply(&path, &[]) {
-                                Ok(elevated) => {
-                                    self.stop_all_for_exit();
-                                    self.status = format!("Applying update {}{}...", info.version, if elevated { " (as administrator)" } else { "" });
-                                    self.exit_now = true;
-                                }
-                                Err(error) => {
-                                    crate::pimlog::error(format!("Update: {error}"));
-                                    self.status = error;
-                                }
-                            }
+                            self.apply_update(&info, &path);
                         }
                         if action_button(ui, "Show file", false).clicked() {
                             update::open_folder_select(&path);
                         }
                     });
                     return;
+                }
+                if cfg!(not(windows)) {
+                    ui.label(RichText::new("This is the full package: exit the app, unpack the file and run ./install.sh in the unpacked folder.").size(11.5).color(TEXT()));
+                    ui.add_space(6.0);
                 }
                 ui.horizontal(|ui| {
                     let is_installer = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("msi"));
@@ -560,7 +598,7 @@ pub(crate) fn connection_test_async(shared: &ConnShared, version_url: String, ct
             Ok(info) => results.push((
                 0,
                 format!(
-                    "Update server: OK in {} ms, version file found (latest {}{})",
+                    "Update server: OK in {} ms, release found (latest {}{})",
                     started.elapsed().as_millis(),
                     info.version,
                     if update::is_newer(&info.version, update::APP_VERSION) { ", newer than this version" } else { ", you are up to date" }

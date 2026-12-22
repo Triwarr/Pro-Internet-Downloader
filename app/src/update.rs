@@ -1,13 +1,11 @@
 //! Pro Internet Manager: update checker and downloader (Help > Check for updates).
 //!
 //! - The current version is CARGO_PKG_VERSION (Cargo.toml).
-//! - 0.2.3: the version file is always read from DEFAULT_VERSION_URL (link to version.txt);
-//!   the update itself always comes from DOWNLOAD_URL (link to the public download
-//!   folder; the file `ProInternetManager-<version>-patch.zip`, or `file=` from version.txt, is
-//!   looked up in it). Neither link (nor any Drive link) is shown in the UI or written to pim.log.
-//! - The version file is `key=value` lines (or a JSON object) with version=, type=, notes=,
-//!   optional sha256= / size= / file= and patchnotes= (Drive id of patchnotes.txt). A download=
-//!   line of older version files is ignored.
+//! - At every start the app reads the releases of this project on GitHub (DEFAULT_VERSION_URL)
+//!   and takes the newest one for this system, see `parse_releases`.
+//! - A custom build can use a version file instead: `key=value` lines (or a JSON object) with
+//!   version=, type=, notes=, optional sha256= / size= / file= and patchnotes=; the file then
+//!   comes from DOWNLOAD_URL.
 //! - "Download update" saves the file to %LOCALAPPDATA%\ProInternetManager\updates\
 //!   (handles Google's "can't scan for viruses" confirmation page), checks size and sha256.
 //! - 0.2.1: `type=patch` updates are zip files with a `pim-patch.json` manifest. "Apply update"
@@ -27,48 +25,64 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Version file (version.txt). Never shown or logged.
-/// The published source contains placeholders: set PIM_VERSION_URL at build time for a real update source.
-#[cfg(windows)]
-pub const DEFAULT_VERSION_URL: &str = match option_env!("PIM_VERSION_URL") { Some(u) => u, None => "https://example.invalid/version.txt" };
-/// Linux: the Linux build has its own version file (Windows patches cannot be applied to it).
-#[cfg(not(windows))]
+/// Update source, the same on Windows and Linux: the public list of releases of this project on
+/// GitHub. Publishing a release there is all that is needed to offer it to users.
+/// PIM_VERSION_URL (at build time) can point to another releases list or to a version.txt.
 pub const DEFAULT_VERSION_URL: &str = match option_env!("PIM_VERSION_URL") {
     Some(u) => u,
-    None => "https://raw.githubusercontent.com/Triwarr/Pro-Internet-Downloader/main/linux/version.txt",
+    None => "https://api.github.com/repos/Triwarr/Pro-Internet-Downloader/releases?per_page=30",
 };
-/// Second source for the same version.txt, used when the first one fails (empty = none). Never shown or logged.
-/// Set PIM_FALLBACK_VERSION_URL at build time.
+/// Second source, used when the first one fails (empty = none). Set PIM_FALLBACK_VERSION_URL at build time.
 pub const FALLBACK_VERSION_URL: &str = match option_env!("PIM_FALLBACK_VERSION_URL") { Some(u) => u, None => "" };
-/// Download source: a link to the public download folder or file. Never shown or logged.
+/// Download folder or file for a version.txt source (a releases list contains the links itself).
 /// Set PIM_DOWNLOAD_URL at build time.
-#[cfg(windows)]
 const DOWNLOAD_URL: &str = match option_env!("PIM_DOWNLOAD_URL") { Some(u) => u, None => "https://example.invalid/download/" };
-/// Linux: GitHub release assets; the file is `<DOWNLOAD_URL>v<version>-linux/<file>`.
-#[cfg(not(windows))]
-const DOWNLOAD_URL: &str = match option_env!("PIM_DOWNLOAD_URL") {
-    Some(u) => u,
-    None => "https://github.com/Triwarr/Pro-Internet-Downloader/releases/download/",
-};
 
 /// First URL tried for the update file.
 fn initial_download_url(info: &UpdateInfo) -> String {
-    #[cfg(windows)]
-    {
-        let _ = info;
-        DOWNLOAD_URL.to_string()
-    }
-    #[cfg(not(windows))]
-    {
-        let file = info.file.trim();
-        if file.starts_with("https://") || file.starts_with("http://") {
-            return file.to_string();
-        }
-        let v = info.version.trim().trim_start_matches(['v', 'V']);
-        let name = if file.is_empty() { format!("ProInternetManager-{v}-linux-x86_64.tar.gz") } else { file.to_string() };
-        format!("{DOWNLOAD_URL}v{v}-linux/{name}")
-    }
+    if info.url.is_empty() { DOWNLOAD_URL.to_string() } else { info.url.clone() }
 }
+
+/// Newest release for this system in a GitHub releases list. Linux releases have a tag that ends
+/// in `-linux`, Windows releases a plain version tag. Drafts, pre-releases and releases without a
+/// usable file are skipped. A `-patch.zip` is preferred (it is applied by the app itself); attach
+/// one only when nothing but the app changed. GitHub gives the size and SHA-256 of every file.
+fn parse_releases(text: &str, linux: bool, allow_patch: bool) -> Result<UpdateInfo, String> {
+    let list: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|e| format!("The list of releases is not valid: {e}"))?;
+    let mut best: Option<UpdateInfo> = None;
+    for release in &list {
+        let flag = |k: &str| release.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        let version = if linux { tag.strip_suffix("-linux") } else { Some(tag) };
+        let Some(version) = version.map(|v| v.trim_start_matches(['v', 'V'])) else { continue };
+        let plain = version.split('.').count() == 3 && version.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+        if flag("draft") || flag("prerelease") || !plain || best.as_ref().is_some_and(|b| !is_newer(version, &b.version)) {
+            continue;
+        }
+        let pick = |suffix: &str, kind: &str| -> Option<UpdateInfo> {
+            release.get("assets")?.as_array()?.iter().find_map(|asset| {
+                let text = |k: &str| asset.get(k).and_then(|v| v.as_str()).unwrap_or("");
+                let sha256 = text("digest").strip_prefix("sha256:").filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
+                (text("name").ends_with(suffix) && text("state") == "uploaded" && !text("browser_download_url").is_empty() && sha256.is_some()).then(|| UpdateInfo {
+                    version: version.to_string(),
+                    file: text("name").to_string(),
+                    url: text("browser_download_url").to_string(),
+                    size: asset.get("size").and_then(|v| v.as_u64()),
+                    sha256: sha256.map(str::to_ascii_lowercase),
+                    kind: kind.to_string(),
+                    ..Default::default()
+                })
+            })
+        };
+        let patch = if allow_patch { pick("-patch.zip", "patch") } else { None };
+        let full = || if linux { pick("-linux-x86_64.tar.gz", "full") } else { pick("-Setup.exe", "installer") };
+        if let Some(info) = patch.or_else(full) {
+            best = Some(info);
+        }
+    }
+    best.ok_or_else(|| "No release for this system was found on GitHub.".into())
+}
+
 /// Generic Google Drive hosts (no file ids), used to follow Drive share links.
 const DRIVE_HOST: &str = concat!("drive", ".google.com");
 const DOCS_HOST: &str = concat!("docs", ".google.com");
@@ -103,6 +117,8 @@ pub struct UpdateInfo {
     pub size: Option<u64>,
     /// `type=` in the version file: "patch" (zip applied by the built-in updater), "installer" or "".
     pub kind: String,
+    /// Direct link to the file (releases list); empty = look it up behind DOWNLOAD_URL.
+    pub url: String,
 }
 
 impl UpdateInfo {
@@ -225,6 +241,11 @@ pub fn parse_version_file(text: &str) -> Result<UpdateInfo, String> {
     let text = text.trim_start_matches('\u{feff}').trim();
     if text.starts_with('<') {
         return Err("The update server returned a web page instead of the version file.".into());
+    }
+    if text.starts_with('[') {
+        // Linux has no administrator prompt: without write access, use the full package.
+        let allow_patch = cfg!(windows) || install_dir().is_some_and(|d| dir_writable(&d));
+        return parse_releases(text, cfg!(target_os = "linux"), allow_patch);
     }
     let mut info = UpdateInfo::default();
     if text.starts_with('{') {
@@ -662,7 +683,9 @@ fn wanted_names(info: &UpdateInfo) -> Vec<String> {
     if !info.file.trim().is_empty() {
         names.push(info.file.trim().to_string());
     }
-    if cfg!(not(windows)) {
+    if cfg!(not(windows)) && info.is_patch() {
+        names.push(format!("ProInternetManager-{v}-linux-x86_64-patch.zip"));
+    } else if cfg!(not(windows)) {
         names.push(format!("ProInternetManager-{v}-linux-x86_64.tar.gz"));
     } else if info.is_patch() {
         names.push(format!("ProInternetManager-{v}-patch.zip"));
@@ -798,6 +821,48 @@ pub fn download_to(info: &UpdateInfo, dir: &Path, mut progress: impl FnMut(u64, 
     fs::rename(&part, &final_path).map_err(|e| format!("Could not rename the downloaded file: {e}"))?;
     crate::pimlog::info(format!("Update download: saved {name} ({done} bytes) in the updates folder"));
     Ok(final_path)
+}
+
+/// "Sync with latest GitHub version": check and download in one go. A build with the same version
+/// number that was replaced on GitHub is found too: its patch lists the SHA-256 of the app. The
+/// caller applies the result (`Phase::Downloaded`).
+pub fn sync_async(shared: &Shared, version_url: String, ctx: egui::Context) {
+    set(shared, Phase::Checking);
+    let shared = shared.clone();
+    thread::spawn(move || {
+        match check_now(&version_url) {
+            Phase::Available(info) => download_async(&shared, info, ctx.clone()),
+            Phase::UpToDate(latest) => {
+                let phase = same_version_build(&version_url, &latest).unwrap_or(Phase::UpToDate(latest));
+                set(&shared, phase);
+            }
+            other => set(&shared, other),
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// The patch of the version that runs now, when its app differs from this exe.
+fn same_version_build(version_url: &str, latest: &str) -> Option<Phase> {
+    let info = fetch(version_url).ok().filter(|i| i.is_patch() && parse_semver(&i.version) == parse_semver(APP_VERSION) && i.version == latest)?;
+    let own = std::env::current_exe().and_then(fs::read).map(|b| sha256_hex(&b)).ok()?;
+    let result = download_to(&info, &updates_dir(), |_, _| {}).and_then(|path| verify_patch(&path).map(|m| (path, m)));
+    match result {
+        Ok((path, manifest)) => {
+            let main = manifest.files.iter().find(|f| f.role == "main")?;
+            if main.sha256.trim().eq_ignore_ascii_case(&own) {
+                crate::pimlog::info("Sync: this is the latest build on GitHub");
+                let _ = fs::remove_file(path);
+                return None;
+            }
+            crate::pimlog::info(format!("Sync: GitHub has another build of {latest}"));
+            Some(Phase::Downloaded { info, path })
+        }
+        Err(error) => {
+            crate::pimlog::error(format!("Sync: {error}"));
+            Some(Phase::DownloadFailed { info, error })
+        }
+    }
 }
 
 pub fn download_async(shared: &Shared, info: UpdateInfo, ctx: egui::Context) {
@@ -1348,7 +1413,12 @@ pub fn take_last_result() -> Option<(bool, String, String)> {
 fn wait_for_pid(pid: u32, timeout: Duration) -> bool {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     let start = std::time::Instant::now();
-    while proc_dir.exists() {
+    // A zombie (exited, not yet collected by its parent) no longer runs.
+    let running = || {
+        proc_dir.exists()
+            && !fs::read_to_string(proc_dir.join("stat")).is_ok_and(|s| s.rsplit(')').next().is_some_and(|r| r.trim_start().starts_with('Z')))
+    };
+    while running() {
         if start.elapsed() > timeout {
             return false;
         }
@@ -1503,6 +1573,14 @@ fn apply_patch(zip: &Path, target: &Path, exe_name: &str, from: &str) -> Result<
             tmp_name.push(".pimnew");
             let tmp = PathBuf::from(tmp_name);
             fs::write(&tmp, bytes).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+            #[cfg(unix)]
+            {
+                // A new file is not executable: keep the mode of the file it replaces.
+                use std::os::unix::fs::PermissionsExt;
+                let old = fs::metadata(dest).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o644);
+                let mode = if file.role == "main" { old | 0o700 } else { old };
+                fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).map_err(|e| format!("could not set the permissions of {}: {e}", tmp.display()))?;
+            }
             if let Err(e) = retry(&format!("replace {}", dest.display()), || fs::rename(&tmp, dest)) {
                 let _ = fs::remove_file(&tmp);
                 return Err(e);

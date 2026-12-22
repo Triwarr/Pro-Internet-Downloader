@@ -39,6 +39,34 @@ foreach ($f in 'ffmpeg.exe', 'yt-dlp.exe', 'deno.exe', 'Uninstall.exe', 'chromiu
 & "$Dir\deno.exe" --version | Select-Object -First 1
 & "$PSScriptRoot\tray_smoke_windows.ps1" -Exe $Exe
 
+# The real check on GitHub, then a complete update from a fake releases list.
+function Check($arguments) {
+  $n = if (Test-Path $Log) { (Get-Content $Log).Count } else { 0 }
+  $p = Start-Process $Exe $arguments -PassThru; $null = $p.Handle
+  if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'The update check did not finish' }
+  Start-Sleep 8
+  Get-Content $Log | Select-Object -Skip $n
+}
+$out = Check '--check-update-selftest'; $out | Select-String 'version source|RESULT'
+if (-not ($out -match 'RESULT: (up to date|update available)')) { throw 'The update check on GitHub failed' }
+Copy-Item $Exe C:\installed.exe
+foreach ($mode in 'bad', '') {
+  $fake = Start-Process python "`"$PSScriptRoot\fake_releases.py`" C:\installed.exe `"Pro Internet Manager.exe`" 8766 $(if ($mode) { 'bad' } else { 'good' })" -PassThru -RedirectStandardOutput C:\fake.txt
+  try {
+    Start-Sleep 6
+    $out = Check '"--check-update-selftest=http://127.0.0.1:8766/releases" --apply'; $out
+  } finally { Stop-Process -Id $fake.Id -Force }
+  $now = (Get-FileHash $Exe).Hash
+  if ($mode) {
+    if ($now -ne $want -or -not ($out -match 'sha256\) mismatch')) { throw 'An update with a wrong checksum was not refused' }
+    'OK: update with a wrong checksum refused'
+  } else {
+    if ($now -ne (Get-Content C:\fake.txt -First 1).Trim()) { throw 'The update was not installed' }
+    if (-not ($out -match 'Updater: restarted')) { throw 'The app was not restarted' }
+    'OK: updated from a releases list and restarted'
+  }
+}
+
 Run "$Dir\Uninstall.exe" '/silent /log=C:\setup.log' 'uninstall'
 foreach ($i in 1..20) { if (-not (Test-Path $Exe)) { break }; Start-Sleep 1 }
 if (Test-Path $Exe) { throw 'The app is still there after uninstalling' }

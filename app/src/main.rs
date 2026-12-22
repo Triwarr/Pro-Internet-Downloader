@@ -1290,6 +1290,8 @@ struct App {
     installer_close_prompt: bool,
     close_selftest: bool,
     updates_open: bool,
+    /// 0.3.1: "Sync with latest GitHub version" is busy; its download is applied when ready.
+    sync_now: bool,
     update_state: update::Shared,
     update_url_text: String,
     // 0.2.1: remove confirmation (index + name, validated before removing) and the
@@ -1652,6 +1654,7 @@ impl App {
             installer_close_prompt: false,
             close_selftest: false,
             updates_open: false,
+            sync_now: false,
             update_state: update::new_shared(),
             update_url_text: update::DEFAULT_VERSION_URL.to_string(),
             confirm_remove: None,

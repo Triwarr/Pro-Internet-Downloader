@@ -1,8 +1,7 @@
 # Builds and tests the complete official Windows release; no Windows PC needed.
 # Start it from the Actions tab ("Run workflow") or by changing installer/release-request.txt.
 # Download the result (artifact "windows-release") and attach the files to a GitHub release.
-# The tools, the background picture and the official update links come from the published 0.2.5
-# Setup, so they are not in this repository.
+# The tools and the background picture come from the published 0.2.5 Setup.
 name: Windows release
 
 on:
@@ -32,11 +31,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force C:\previous | Out-Null
-          gh release download "v$env:PREVIOUS" -R $env:GITHUB_REPOSITORY -p "*-Setup.exe" -p "*-portable.zip" -D C:\previous
+          gh release download "v$env:PREVIOUS" -R $env:GITHUB_REPOSITORY -p "*-Setup.exe" -D C:\previous
           $setup = "C:\previous\ProInternetManager-$env:PREVIOUS-Setup.exe"
           if ((Get-FileHash $setup).Hash -ne $env:PREVIOUS_SHA256) { throw 'Unexpected previous Setup' }
-          Expand-Archive "C:\previous\ProInternetManager-$env:PREVIOUS-portable.zip" C:\previous\portable
-          python installer/release_urls.py "C:\previous\portable\ProInternetManager-$env:PREVIOUS-portable\Pro Internet Manager.exe"
       - name: Build the app
         run: |
           $rc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\rc.exe' | Sort-Object FullName | Select-Object -Last 1
@@ -44,8 +41,6 @@ jobs:
           $env:RC_EXE = $rc.FullName
           cargo build --release --locked --manifest-path app/Cargo.toml
           if ($LASTEXITCODE) { throw 'Build failed' }
-          python installer/release_urls.py app/target/release/rust-download-manager.exe --check
-          if ($LASTEXITCODE) { throw 'Update links missing' }
       - name: Build Setup and zips
         run: installer/build-release.ps1 -AppExe app/target/release/rust-download-manager.exe -PreviousSetup "C:\previous\ProInternetManager-$env:PREVIOUS-Setup.exe" -From $env:PREVIOUS
       - name: Test the release

@@ -1,7 +1,5 @@
 # Compile check (plus a tray smoke test on Windows) for both platforms on every push / pull request that touches the app.
-# Release builds (with the update server URLs and the
-# installer) are made locally with app/build-restyle.bat + installer/build.ps1 (Windows) and
-# linux/build-linux.sh (Linux).
+# Release builds: release-windows.yml (Windows) and linux/build-linux.sh (Linux).
 name: Build check
 
 on:
