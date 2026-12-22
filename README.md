@@ -92,7 +92,9 @@ Update source: the published source contains placeholders for the update links (
 
 Build the Linux release (on Linux): install Rust (stable) and ImageMagick, then run `linux/build-linux.sh`. It builds the app, downloads yt-dlp, ffmpeg and Deno, and writes `linux/dist/ProInternetManager-<version>-linux-x86_64.tar.gz` plus the lines for `linux/version.txt`. On CachyOS / Arch: `sudo pacman -S rustup imagemagick unzip && rustup default stable`.
 
-Build the installer: run `installer\build.ps1` in PowerShell after building the app. Put `yt-dlp.exe`, `ffmpeg.exe`, `deno.exe`, `FFMPEG-NOTICE.txt` and `YT-DLP-NOTICE.txt` in `installer\payload-src` (or set `PIM_PAYLOAD_DIR`). The background picture of the official installer is not included; without `installer\assets\background.jpg` Setup uses a plain background.
+Build the complete official Windows release without a Windows PC: run the "Windows release" workflow in the Actions tab. It builds and tests the Setup, portable zip, full zip and in-app update patch, and offers them as the artifact `windows-release`.
+
+Build only the installer yourself: run `installer\build.ps1` in PowerShell after building the app. Put `yt-dlp.exe`, `ffmpeg.exe`, `deno.exe`, `FFMPEG-NOTICE.txt` and `YT-DLP-NOTICE.txt` in `installer\payload-src` (or set `PIM_PAYLOAD_DIR`). The background picture of the official installer is not included; without `installer\assets\background.jpg` Setup uses a plain background.
 
 ## License
 

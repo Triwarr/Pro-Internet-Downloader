@@ -21,6 +21,7 @@ public static class Win {
 "@
 $log = Join-Path $env:APPDATA 'Pro Internet Downloader\logs\pim.log'
 $want = (python "$PSScriptRoot\slow_server.py" --sha256).Trim()
+Remove-Item (Join-Path $env:USERPROFILE 'Downloads\smoke*.bin') -Force -ErrorAction SilentlyContinue
 $server = Start-Process python "`"$PSScriptRoot\slow_server.py`"" -PassThru
 $app = Start-Process $Exe '--minimized' -PassThru
 try {
