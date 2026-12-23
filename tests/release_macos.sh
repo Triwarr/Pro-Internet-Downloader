@@ -13,6 +13,7 @@ fail() { echo "FAILED: $1"; tail -30 "$LOG" || true; shot fail; exit 1; }
 windows() { "$W/windows" "$(pid)"; }
 expect() { local got=""; for _ in $(seq 1 20); do got="$(windows)"; [ "$got" = "$1" ] && { echo "OK: $2"; return; }; sleep 1; done; fail "$2 (windows and Dock state: $got, expected $1)"; }
 quit() { local p; p="$(pid)"; [ -z "$p" ] || kill "$p"; for _ in $(seq 1 20); do [ -z "$(pid)" ] && return; sleep 0.5; done; }
+ready() { for _ in $(seq 1 60); do nc -z 127.0.0.1 "$1" 2>/dev/null && return; sleep 1; done; fail "test server on port $1"; }
 swiftc -O "$TESTS/mac_windows.swift" -o "$W/windows"
 
 mkdir -p "$W/Applications" "$W/mnt" "$W/downloads" "$DATA"
@@ -34,6 +35,7 @@ expect "0 1" "hidden in the menu bar, no Dock icon"
 if xattr "$APP/Contents/MacOS/ffmpeg" | grep -q quarantine; then fail "the tools are still marked as downloaded"; fi
 WANT="$(python3 "$TESTS/slow_server.py" --sha256)"
 python3 "$TESTS/slow_server.py" & SERVER=$!
+ready 8765
 curl -sf -X POST -H 'Content-Type: application/json' -d '{"url":"http://127.0.0.1:8765/smoke.bin"}' http://127.0.0.1:18500/add; echo
 expect "1 1" "progress window opens while hidden"; sleep 1; shot progress
 for _ in $(seq 1 60); do [ -f "$W/downloads/smoke.bin" ] && break; sleep 1; done
@@ -61,7 +63,7 @@ python3 "$ROOT/macos/make-patch.py" "$NEW" 9.9.9 "$W/patch.zip"
 OLD="$(sum "$EXE")"; UPDATED="$(sum "$NEW/Contents/MacOS/pro-internet-manager")"; [ "$OLD" != "$UPDATED" ]
 for mode in bad good; do
   python3 "$TESTS/fake_releases.py" "$W/patch.zip" "macos-$CPU" 8766 $mode & FAKE=$!
-  sleep 3; "$EXE" --check-update-selftest=http://127.0.0.1:8766/releases --apply | grep -E 'DOWNLOAD|APPLY' || true
+  ready 8766; "$EXE" --check-update-selftest=http://127.0.0.1:8766/releases --apply | grep -E 'DOWNLOAD|APPLY' || true
   sleep 8; kill $FAKE
   if [ $mode = bad ]; then [ "$(sum "$EXE")" = "$OLD" ] || fail "a wrong checksum was not refused"; echo "OK: wrong checksum refused"
   else [ "$(sum "$EXE")" = "$UPDATED" ] || fail "the update was not installed"

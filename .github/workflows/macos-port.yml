@@ -2,9 +2,6 @@ name: macOS port (temporary)
 on:
   push:
     branches: [macos-port]
-concurrency:
-  group: macos-port
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -12,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
