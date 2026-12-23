@@ -1,12 +1,12 @@
-Pro Internet Manager 0.3.1 for Linux (x86_64) - by Triwar Design
+Pro Internet Manager 0.4.0 for Linux (x86_64) - by Triwar Design
 ================================================================
 
 Made for CachyOS / Arch with KDE Plasma. Should work on other modern x86_64
 distributions too (glibc 2.39 or newer). Tested on Ubuntu 24.04 (X11).
 
 Install (recommended, no root needed)
-  tar -xzf ProInternetManager-0.3.1-linux-x86_64.tar.gz
-  cd ProInternetManager-0.3.1-linux-x86_64
+  tar -xzf ProInternetManager-0.4.0-linux-x86_64.tar.gz
+  cd ProInternetManager-0.4.0-linux-x86_64
   ./install.sh
 Then start "Pro Internet Manager" from the application menu (or run pro-internet-manager).
 install.sh copies the app to ~/.local/opt/pro-internet-manager, adds a menu entry and an

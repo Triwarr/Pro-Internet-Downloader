@@ -194,7 +194,7 @@ pub fn start(ctx: egui::Context, _main_window: isize) {
         let icon = Icon::from_rgba(crate::theme::ICON_RGBA.to_vec(), size, size).map_err(|e| e.to_string())?;
         TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Pro Internet Manager").with_icon(icon).build().map_err(|e| e.to_string())
     };
-    MenuEvent::set_event_handler(Some(|event: MenuEvent| match event.id().as_ref() {
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(|event: MenuEvent| match event.id().as_ref() {
         "open" => {
             crate::pimlog::info("Menu bar: Open Pro Internet Manager");
             show_main();
@@ -207,7 +207,7 @@ pub fn start(ctx: egui::Context, _main_window: isize) {
             }
         }
         _ => {}
-    }));
+    })));
     match build() {
         Ok(tray) => {
             TRAY.with(|slot| *slot.borrow_mut() = Some((tray, ReopenHandler::install(mtm))));

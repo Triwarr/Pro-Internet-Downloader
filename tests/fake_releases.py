@@ -24,7 +24,7 @@ sha = hashlib.sha256(patch).hexdigest() if sys.argv[4:5] != ["bad"] else "0" * 6
 def release(tag, **extra):
     asset = {"name": f"ProInternetManager-{tag}-{name}-patch.zip" if mac else f"ProInternetManager-{tag}-patch.zip", "state": "uploaded", "size": len(patch),
              "digest": f"sha256:{sha}", "browser_download_url": f"http://127.0.0.1:{port}/patch.zip"}
-    return {"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset], **extra}
+    return {"tag_name": tag, "html_url": f"http://127.0.0.1:{port}/patchnotes.txt", "draft": False, "prerelease": False, "assets": [asset], **extra}
 
 mine, other = ("-macos", "-linux") if mac else ("-linux", "") if linux else ("", "-linux")
 body = json.dumps([release("v99.0.0" + other), release("v98.0.0" + mine, draft=True), release("v97.0.0" + mine, prerelease=True),
@@ -35,6 +35,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
     def do_GET(self):
         data, kind = (patch, "application/zip") if self.path == "/patch.zip" else (body, "application/json")
+        if self.path == "/patchnotes.txt":
+            data, kind = f"Version {version}\n- Test note of the new version\n\nVersion 0.0.1\n- Old\n".encode(), "text/plain"
         self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))

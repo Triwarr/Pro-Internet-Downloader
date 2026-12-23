@@ -209,7 +209,7 @@ internal static class Engine
     public const string IconName = "ProInternetManager.ico";
     public const string UninstallExe = "Uninstall.exe";
     public const string ListFile = "uninstall.dat";
-    public const string Version = "0.3.1";
+    public const string Version = "0.4.0";
     public const string Publisher = "Triwar Design";
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProInternetManager";
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

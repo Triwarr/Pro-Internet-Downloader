@@ -508,6 +508,10 @@ impl App {
                         self.sync_latest(&ctx);
                         ui.close();
                     }
+                    if ui.button("Changelog").clicked() {
+                        self.open_changelog(&ctx);
+                        ui.close();
+                    }
                     if ui.button("About").clicked() {
                         self.settings_tab = SettingsTab::About;
                         self.settings_open = true;
@@ -1073,6 +1077,7 @@ impl eframe::App for App {
         }
         self.settings_window(&ctx);
         self.updates_window(&ctx);
+        self.changelog_window(&ctx);
         self.update_prompts(&ctx);
         self.exit_dialogs(&ctx);
         self.remove_dialog(&ctx);

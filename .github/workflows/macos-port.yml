@@ -2,6 +2,9 @@ name: macOS port (temporary)
 on:
   push:
     branches: [macos-port]
+concurrency:
+  group: macos-port
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -16,7 +19,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: app }
-      - run: for u in arm64/1795207104_9.1 amd64/1795212433_9.1; do curl -fsSL https://ffmpeg.martin-riedl.de/download/macos/$u/ffmpeg.zip.sha256; echo " $u"; curl -fsSL https://ffmpeg.martin-riedl.de/download/macos/$u/ffmpeg.zip | shasum -a 256; done
       - run: cd app && MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked
       - run: macos/build-macos.sh
       - run: SHOTS=/tmp/shots.txt tests/release_macos.sh macos/dist/*.dmg

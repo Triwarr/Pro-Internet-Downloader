@@ -57,8 +57,8 @@ Download the latest version from the [Releases page](https://github.com/Triwarr/
 A native Linux build (x86_64) is available as a separate release: `ProInternetManager-<version>-linux-x86_64.tar.gz` on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases) (tag `v<version>-linux`). It is made for CachyOS / Arch with KDE Plasma and should run on other modern x86_64 distributions (glibc 2.39 or newer). Automated tests run on Ubuntu 24.04 (X11).
 
 ```sh
-tar -xzf ProInternetManager-0.3.1-linux-x86_64.tar.gz
-cd ProInternetManager-0.3.1-linux-x86_64
+tar -xzf ProInternetManager-0.4.0-linux-x86_64.tar.gz
+cd ProInternetManager-0.4.0-linux-x86_64
 ./install.sh        # per-user install: ~/.local/opt, menu entry and icon, no root needed
 ```
 
@@ -106,6 +106,10 @@ Pro Internet Manager is free software: you can redistribute it and/or modify it 
 Third-party components keep their own licenses: yt-dlp (Unlicense), ffmpeg (GPL), Deno (MIT) and the Rust crates listed in `app/Cargo.lock`.
 
 ## Patch notes
+
+### 0.4.0 (Windows, Linux and Mac)
+- New: Pro Internet Manager for Mac (Apple silicon and Intel): menu bar icon, progress windows, start on login, browser bridge and built-in updates.
+- New: a Changelog button on the update screen (also in the Help menu) shows what changed in every version. When an update is waiting it also shows what is new in that version.
 
 ### 0.3.1 (Windows and Linux)
 - Fixed: the app crashed when a download started while its main window was hidden in the tray (for example a download from the browser extension). The progress window now opens there too.

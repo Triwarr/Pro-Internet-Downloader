@@ -84,6 +84,7 @@ fn parse_releases(text: &str, allow_patch: bool) -> Result<UpdateInfo, String> {
                     version: version.to_string(),
                     file: text("name").to_string(),
                     url: text("browser_download_url").to_string(),
+                    changelog: changelog_url(release.get("html_url").and_then(|v| v.as_str()).unwrap_or("")),
                     size: asset.get("size").and_then(|v| v.as_u64()),
                     sha256: sha256.map(str::to_ascii_lowercase),
                     kind: kind.to_string(),
@@ -134,6 +135,8 @@ pub struct UpdateInfo {
     pub size: Option<u64>,
     /// `type=` in the version file: "patch" (zip applied by the built-in updater), "installer" or "".
     pub kind: String,
+    /// Complete changelog of that release (patchnotes.txt at its tag); empty = unknown.
+    pub changelog: String,
     /// Direct link to the file (releases list); empty = look it up behind DOWNLOAD_URL.
     pub url: String,
 }
@@ -416,6 +419,70 @@ pub fn notes_section(text: &str, version: &str) -> Option<String> {
         }
     }
     (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// patchnotes.txt in the source of a release: `https://github.com/<owner>/<repo>/releases/tag/<tag>`
+/// becomes `https://raw.githubusercontent.com/<owner>/<repo>/<tag>/app/patchnotes.txt`.
+/// Any other address (tests) is used as it is.
+fn changelog_url(release: &str) -> String {
+    match release.strip_prefix("https://github.com/").and_then(|r| r.split_once("/releases/tag/")) {
+        Some((repo, tag)) => format!("https://raw.githubusercontent.com/{repo}/{tag}/app/patchnotes.txt"),
+        None => release.to_string(),
+    }
+}
+
+/// What the Changelog window shows.
+#[derive(Clone, Default)]
+pub struct Changelog {
+    pub text: String,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+pub type SharedChangelog = std::sync::Arc<std::sync::Mutex<Changelog>>;
+
+/// Starts with the built-in patch notes (works offline). When a newer version is waiting
+/// (`online` is its changelog), those are replaced by the notes of that version.
+pub fn load_changelog(shared: &SharedChangelog, online: String, ctx: egui::Context) {
+    let put = |value: Changelog| *shared.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    put(Changelog { text: PATCH_NOTES.into(), loading: !online.is_empty(), error: None });
+    if online.is_empty() {
+        return;
+    }
+    let shared = shared.clone();
+    thread::spawn(move || {
+        let get = || -> Result<String, String> {
+            let response = client(Duration::from_secs(20))?.get(&online).send().map_err(|e| readable(&e))?;
+            if !response.status().is_success() {
+                return Err(format!("GitHub answered HTTP {}.", response.status()));
+            }
+            let mut body = String::new();
+            response.take(512 * 1024).read_to_string(&mut body).map_err(|e| e.to_string())?;
+            if changelog_sections(&body).is_empty() { Err("The changelog on GitHub is not readable.".into()) } else { Ok(body) }
+        };
+        let value = match get() {
+            Ok(text) => Changelog { text, ..Default::default() },
+            Err(error) => {
+                crate::pimlog::warn(format!("Changelog: {error}"));
+                Changelog { text: PATCH_NOTES.into(), loading: false, error: Some(error) }
+            }
+        };
+        *shared.lock().unwrap_or_else(|e| e.into_inner()) = value;
+        ctx.request_repaint();
+    });
+}
+
+/// (version, notes) for every `Version x.y.z` heading, newest first as in the file.
+pub fn changelog_sections(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(version) = line.strip_prefix("Version ").filter(|v| parse_semver(v).is_some()) {
+            out.push((version.trim().to_string(), Vec::new()));
+        } else if let (Some((_, notes)), false) = (out.last_mut(), line.is_empty()) {
+            notes.push(line.trim_start_matches("- ").to_string());
+        }
+    }
+    out
 }
 
 /// Built-in patch notes of `version` (for the "This app has been updated" prompt).

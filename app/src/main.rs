@@ -1293,8 +1293,12 @@ struct App {
     installer_close_prompt: bool,
     close_selftest: bool,
     updates_open: bool,
+    demo_changelog: bool,
     /// 0.3.1: "Sync with latest GitHub version" is busy; its download is applied when ready.
     sync_now: bool,
+    /// 0.4.0: Changelog window.
+    changelog_open: bool,
+    changelog: update::SharedChangelog,
     update_state: update::Shared,
     update_url_text: String,
     // 0.2.1: remove confirmation (index + name, validated before removing) and the
@@ -1657,7 +1661,10 @@ impl App {
             installer_close_prompt: false,
             close_selftest: false,
             updates_open: false,
+            demo_changelog: false,
             sync_now: false,
+            changelog_open: false,
+            changelog: Default::default(),
             update_state: update::new_shared(),
             update_url_text: update::DEFAULT_VERSION_URL.to_string(),
             confirm_remove: None,
@@ -1997,6 +2004,8 @@ fn main() -> eframe::Result {
             update::demo_available(&app.update_state, update::notes_for(update::APP_VERSION));
             app.update_prompt = true;
         }
+        // Preview (0.4.0): `--demo-changelog` opens the Changelog window.
+        app.demo_changelog = args.iter().any(|a| a == "--demo-changelog");
         if args.iter().any(|a| a == "--demo-updated") {
             app.updated_prompt = Some(update::APP_VERSION.to_string());
         }
