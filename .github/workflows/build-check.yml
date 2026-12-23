@@ -1,4 +1,4 @@
-# Compile check (plus a tray smoke test on Windows) for both platforms on every push / pull request that touches the app.
+# Compile check (plus a tray smoke test on Windows) for all platforms on every push / pull request that touches the app.
 # Release builds: see release.yml.
 name: Build check
 
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: [windows-latest, ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
     defaults:
       run:

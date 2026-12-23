@@ -28,6 +28,7 @@ xattr -w com.apple.quarantine "0081;00000000;Test;" "$APP/Contents/MacOS/ffmpeg"
 open "$APP" --args --minimized
 for _ in $(seq 1 30); do sleep 1; curl -sf http://127.0.0.1:18500/ping >/dev/null && break; done
 [ -n "$(pid)" ] || fail "the app does not start"
+for _ in $(seq 1 40); do grep -q "Menu bar icon added" "$LOG" && break; sleep 1; done
 grep -q "Menu bar icon added" "$LOG" || fail "no menu bar icon"
 expect "0 1" "hidden in the menu bar, no Dock icon"
 if xattr "$APP/Contents/MacOS/ffmpeg" | grep -q quarantine; then fail "the tools are still marked as downloaded"; fi

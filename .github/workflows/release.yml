@@ -1,4 +1,4 @@
-# Builds, tests and publishes a complete release for Windows and Linux; no Windows PC needed.
+# Builds, tests and publishes a complete release for Windows, Linux and macOS; no Windows PC or Mac needed.
 # 1. Set the version in app/Cargo.toml, installer/InstallerPIM.cs and app/patchnotes.txt.
 # 2. Start this workflow: Actions tab > Release > Run workflow, or change installer/release-request.txt.
 # It builds the version on main. An existing release of the same version gets the new files.
@@ -81,8 +81,31 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  macos:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-26, cpu: apple-silicon }
+          - { os: macos-15-intel, cpu: intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: macos/build-macos.sh
+      - name: Test the package
+        run: tests/release_macos.sh macos/dist/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-${{ matrix.cpu }}
+          path: |
+            macos/dist/*.dmg
+            macos/dist/*.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
   publish:
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -97,4 +120,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PATCH=yes; grep -q '^patch=no' installer/release-request.txt && PATCH=no
-          installer/publish-release.sh /tmp/files/windows-release /tmp/files/linux-release "$PATCH"
+          installer/publish-release.sh /tmp/files "$PATCH"
