@@ -1,15 +1,24 @@
-//! Small OS helpers so the rest of the app has one code path for Windows and Linux:
+//! Small OS helpers so the rest of the app has one code path for Windows, Linux and macOS:
 //! opening folders, files and web pages, reading the clipboard, and (Linux) the window backend.
 
 use std::path::Path;
 use std::process::Command;
+
+/// Opens files, folders and web pages with the default app.
+#[cfg(target_os = "macos")]
+const OPENER: &str = "/usr/bin/open";
+#[cfg(not(any(windows, target_os = "macos")))]
+const OPENER: &str = "xdg-open";
+
+#[cfg(not(windows))]
+pub const MAC_BUNDLE_ID: &str = "io.github.triwarr.pro-internet-manager";
 
 /// Open a folder (or a file with its default app).
 pub fn open_path(path: &Path) {
     #[cfg(windows)]
     let result = Command::new("explorer").arg(path).spawn();
     #[cfg(not(windows))]
-    let result = Command::new("xdg-open").arg(path).spawn();
+    let result = Command::new(OPENER).arg(path).spawn();
     if let Err(error) = result {
         crate::pimlog::warn(format!("Could not open {}: {error}", path.display()));
     }
@@ -21,7 +30,11 @@ pub fn open_folder_select(path: &Path) {
     {
         let _ = Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new(OPENER).arg("-R").arg(path).spawn();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         // org.freedesktop.FileManager1.ShowItems selects the file in Dolphin, Nautilus, Nemo, ...
         let uri = format!("file://{}", path.display().to_string().replace(' ', "%20"));
@@ -49,7 +62,7 @@ pub fn open_url(url: &str) {
     #[cfg(windows)]
     let result = Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn();
     #[cfg(not(windows))]
-    let result = Command::new("xdg-open").arg(url).spawn();
+    let result = Command::new(OPENER).arg(url).spawn();
     if let Err(error) = result {
         crate::pimlog::warn(format!("Could not open the browser: {error}"));
     }
@@ -63,7 +76,7 @@ pub fn open_text_file(path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        Command::new("xdg-open").arg(path).spawn().is_ok()
+        Command::new(OPENER).arg(path).spawn().is_ok()
     }
 }
 
@@ -130,17 +143,22 @@ pub fn event_loop_hook() -> Option<eframe::EventLoopBuilderHook> {
 }
 
 #[cfg(not(windows))]
-fn home() -> std::path::PathBuf {
+pub fn home() -> std::path::PathBuf {
     std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-/// Roaming settings base: `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` (or `~/.config`) on Linux.
+/// Roaming settings base: `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` (or `~/.config`) on Linux,
+/// `~/Library/Application Support` on macOS.
 pub fn config_base() -> std::path::PathBuf {
     #[cfg(windows)]
     {
         std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        home().join("Library/Application Support")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".config"))
     }
@@ -153,7 +171,11 @@ pub fn local_data_dir() -> Option<std::path::PathBuf> {
     {
         std::env::var_os("LOCALAPPDATA").map(|p| std::path::PathBuf::from(p).join("ProInternetManager"))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Some(home().join("Library/Application Support/ProInternetManager"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let base = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".local").join("share"));
         Some(base.join("ProInternetManager"))
@@ -167,7 +189,11 @@ pub fn default_download_dir() -> Option<std::path::PathBuf> {
     {
         std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Downloads"))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Some(home().join("Downloads"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let home = home();
         let xdg = Command::new("xdg-user-dir")
@@ -180,4 +206,67 @@ pub fn default_download_dir() -> Option<std::path::PathBuf> {
             .map(std::path::PathBuf::from);
         Some(xdg.unwrap_or_else(|| home.join("Downloads")))
     }
+}
+
+/// The `.app` folder this program runs from.
+#[cfg(target_os = "macos")]
+fn mac_app() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let app = exe.parent()?.parent()?.parent()?;
+    app.extension().is_some_and(|e| e == "app").then(|| app.to_path_buf())
+}
+
+/// Start-up steps before any thread runs.
+/// - Apps started from Finder do not get the PATH of the terminal: add the Homebrew folders.
+/// - The user has allowed this app to run, but macOS keeps a "downloaded" mark on every file in
+///   it and would ask again, or refuse, for the bundled tools: remove the mark from those.
+#[cfg(target_os = "macos")]
+pub fn prepare_mac() {
+    let mut paths: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let dir = std::path::PathBuf::from(dir);
+        if !paths.contains(&dir) {
+            paths.push(dir);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        // SAFETY: called first in main, before other threads exist.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+    if let Some(app) = mac_app() {
+        let tools = ["yt-dlp", "ffmpeg", "deno"].map(|t| app.join("Contents/MacOS").join(t));
+        let _ = Command::new("/usr/bin/xattr").args(["-d", "com.apple.quarantine"]).args(tools).stderr(std::process::Stdio::null()).status();
+    }
+}
+
+/// Copy of the Chromium extension in the data folder, renewed when the app has another version.
+#[cfg(target_os = "macos")]
+pub fn mac_extension_folder() -> Option<std::path::PathBuf> {
+    static DONE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let dest = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy(&entry.path(), &dest)?;
+            } else {
+                std::fs::write(dest, std::fs::read(entry.path())?)?;
+            }
+        }
+        Ok(())
+    }
+    DONE.get_or_init(|| {
+        let from = mac_app()?.join("Contents/Resources/chromium-extension");
+        let to = crate::paths::data_file("chromium-extension");
+        let manifest = |dir: &Path| std::fs::read(dir.join("manifest.json")).ok();
+        if manifest(&to).is_none() || manifest(&to) != manifest(&from) {
+            if let Err(e) = copy(&from, &to) {
+                crate::pimlog::warn(format!("Chromium extension folder: {e}"));
+                return None;
+            }
+        }
+        Some(to)
+    })
+    .clone()
 }

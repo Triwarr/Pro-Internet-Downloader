@@ -37,6 +37,8 @@ impl App {
         if crate::autostart::take_start_minimized() {
             self.start_hidden = true;
         }
+        #[cfg(target_os = "macos")]
+        crate::tray::tick();
         if self.close_selftest {
             self.close_selftest_step(ctx);
         }
@@ -456,7 +458,11 @@ impl App {
                     return;
                 }
                 if cfg!(not(windows)) {
-                    ui.label(RichText::new("This is the full package: exit the app, unpack the file and run ./install.sh in the unpacked folder.").size(11.5).color(TEXT()));
+                    ui.label(RichText::new(if cfg!(target_os = "macos") {
+                        "This is the full package: exit the app, open the file and drag Pro Internet Manager to the Applications folder."
+                    } else {
+                        "This is the full package: exit the app, unpack the file and run ./install.sh in the unpacked folder."
+                    }).size(11.5).color(TEXT()));
                     ui.add_space(6.0);
                 }
                 ui.horizontal(|ui| {

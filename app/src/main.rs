@@ -51,8 +51,11 @@ mod progress_ui;
 mod theme;
 #[cfg(windows)]
 mod tray;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[path = "tray_linux.rs"]
+mod tray;
+#[cfg(target_os = "macos")]
+#[path = "tray_mac.rs"]
 mod tray;
 mod ui;
 mod update;
@@ -1832,6 +1835,8 @@ fn main() -> eframe::Result {
     // (no API, no network, no config writes); `--options=<tab>` and `--theme=<preset>` are preview-only too.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let demo = args.iter().any(|a| a == "--demo");
+    #[cfg(target_os = "macos")]
+    platform::prepare_mac();
     // 0.2.3: own data folder + one-time copy from %APPDATA%\RustDownloadManager (not for the
     // updater run, which belongs to the old version that started it).
     let migration = if args.iter().any(|a| a.starts_with("--apply-update=")) { Vec::new() } else { paths::prepare() };

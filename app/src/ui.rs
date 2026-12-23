@@ -226,7 +226,7 @@ impl App {
                                         }
                                         None => {
                                             chip(ui, ERR(), concat!(exe!("ffmpeg"), " not found"));
-                                            ui.label(RichText::new(if cfg!(windows) { "Place ffmpeg.exe next to the Pro Internet Manager exe, in bin\\, or on PATH." } else { "Place ffmpeg next to the Pro Internet Manager program, in bin/, or install it (sudo pacman -S ffmpeg)." }).color(TEXT()));
+                                            ui.label(RichText::new(if cfg!(windows) { "Place ffmpeg.exe next to the Pro Internet Manager exe, in bin\\, or on PATH." } else { "Place ffmpeg next to the Pro Internet Manager program, in bin/, or install it (sudo pacman -S ffmpeg; on a Mac: brew install ffmpeg)." }).color(TEXT()));
                                         }
                                     }
                                     ui.add_space(4.0);
@@ -243,7 +243,7 @@ impl App {
                                         }
                                         None => {
                                             chip(ui, ERR(), concat!(exe!("yt-dlp"), " not found"));
-                                            ui.label(RichText::new(if cfg!(windows) { "YouTube links need yt-dlp.exe next to the exe, in bin\\, or on PATH." } else { "YouTube links need yt-dlp next to the program, in bin/, or on PATH (sudo pacman -S yt-dlp)." }).color(TEXT()));
+                                            ui.label(RichText::new(if cfg!(windows) { "YouTube links need yt-dlp.exe next to the exe, in bin\\, or on PATH." } else { "YouTube links need yt-dlp next to the program, in bin/, or on PATH (sudo pacman -S yt-dlp; on a Mac: brew install yt-dlp)." }).color(TEXT()));
                                         }
                                     }
                                     // 0.2.2: automatic yt-dlp update (at most once per 24 h, never during downloads)
@@ -1219,6 +1219,11 @@ fn open_firefox_addon() {
 
 /// chromium-extension folder next to the exe (installed by the setup), else the exe folder.
 fn chromium_extension_folder() -> PathBuf {
+    // macOS: a copy outside the app, because a browser cannot open a folder inside an app.
+    #[cfg(target_os = "macos")]
+    if let Some(folder) = crate::platform::mac_extension_folder() {
+        return folder;
+    }
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from("."));
     let folder = dir.join("chromium-extension");
     if folder.is_dir() { folder } else { dir }

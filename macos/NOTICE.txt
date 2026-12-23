@@ -1,0 +1,7 @@
+Bundled tools, not modified:
+
+yt-dlp   https://github.com/yt-dlp/yt-dlp (Unlicense; the bundled build contains components under
+         other licenses, see THIRD_PARTY_LICENSES.txt in that project)
+Deno     https://github.com/denoland/deno (MIT)
+FFmpeg   https://ffmpeg.org (GNU GPL; source code there). Build: https://ffmpeg.martin-riedl.de,
+         build script: https://git.martin-riedl.de/ffmpeg/build-script

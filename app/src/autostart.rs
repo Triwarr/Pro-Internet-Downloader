@@ -90,10 +90,42 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
 }
 
 /// Linux: `~/.config/autostart/pro-internet-manager.desktop` (XDG autostart, used by KDE,
-/// GNOME, XFCE, ...). Only this one file is ever written or deleted.
+/// GNOME, XFCE, ...). macOS: a launch agent, `~/Library/LaunchAgents/<id>.plist`.
+/// Only this one file is ever written or deleted.
 #[cfg(not(windows))]
 fn desktop_file() -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        return crate::platform::home().join("Library/LaunchAgents").join(format!("{}.plist", crate::platform::MAC_BUNDLE_ID));
+    }
     crate::platform::config_base().join("autostart").join("pro-internet-manager.desktop")
+}
+
+#[cfg(not(windows))]
+fn launch_agent(exe: &str) -> String {
+    let exe = exe.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let id = crate::platform::MAC_BUNDLE_ID;
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{id}</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>{id}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{exe}</string>
+		<string>--minimized</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>
+"#
+    )
 }
 
 /// True when the autostart entry exists.
@@ -109,9 +141,10 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
         let exe_text = exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
-        let text = format!(
+        let desktop = format!(
             "[Desktop Entry]\nType=Application\nName=Pro Internet Manager\nComment=Download manager\nExec=\"{exe_text}\" --minimized\nIcon=pro-internet-manager\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
         );
+        let text = if cfg!(target_os = "macos") { launch_agent(&exe.display().to_string()) } else { desktop };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         }

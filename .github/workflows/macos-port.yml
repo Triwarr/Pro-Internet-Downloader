@@ -1,0 +1,24 @@
+name: macOS port (temporary)
+on:
+  push:
+    branches: [macos-port]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - run: for u in arm64/1795207104_9.1 amd64/1795212433_9.1; do curl -fsSL https://ffmpeg.martin-riedl.de/download/macos/$u/ffmpeg.zip.sha256; echo " $u"; curl -fsSL https://ffmpeg.martin-riedl.de/download/macos/$u/ffmpeg.zip | shasum -a 256; done
+      - run: cd app && MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked
+      - run: macos/build-macos.sh
+      - run: SHOTS=/tmp/shots.txt tests/release_macos.sh macos/dist/*.dmg
+      - if: always()
+        run: cat /tmp/shots.txt || true
