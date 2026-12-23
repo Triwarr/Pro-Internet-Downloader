@@ -3,7 +3,7 @@
 # download while hidden, open again, start on login, updates, rollback. Usage: release_macos.sh <dmg>
 set -euo pipefail
 DMG="$1"; TESTS="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(dirname "$TESTS")"
-W="$(mktemp -d)"; APP="$W/Applications/Pro Internet Manager.app"; EXE="$APP/Contents/MacOS/pro-internet-manager"
+W="$(cd "$(mktemp -d)" && pwd -P)"; APP="$W/Applications/Pro Internet Manager.app"; EXE="$APP/Contents/MacOS/pro-internet-manager"
 DATA="$HOME/Library/Application Support/Pro Internet Downloader"; LOG="$DATA/logs/pim.log"
 CPU=$([ "$(uname -m)" = arm64 ] && echo apple-silicon || echo intel)
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
