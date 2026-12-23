@@ -37,6 +37,8 @@ impl App {
         if crate::autostart::take_start_minimized() {
             self.start_hidden = true;
         }
+        #[cfg(target_os = "macos")]
+        crate::tray::tick();
         if self.close_selftest {
             self.close_selftest_step(ctx);
         }
@@ -274,6 +276,83 @@ impl App {
         }
     }
 
+    /// Changelog window: the built-in notes, or those of the new version when one is waiting.
+    pub(crate) fn open_changelog(&mut self, ctx: &egui::Context) {
+        let online = match update::get(&self.update_state) {
+            Phase::Available(info) | Phase::Downloading { info, .. } | Phase::Downloaded { info, .. } | Phase::DownloadFailed { info, .. } => info.changelog,
+            _ => String::new(),
+        };
+        update::load_changelog(&self.changelog, online, ctx.clone());
+        self.changelog_open = true;
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("pim_changelog")));
+    }
+
+    pub(crate) fn changelog_window(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.demo_changelog) {
+            self.open_changelog(ctx);
+        }
+        if !self.changelog_open {
+            return;
+        }
+        let log = self.changelog.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let screen = ctx.content_rect();
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new(RichText::new("Changelog").family(semibold()).size(15.0).color(TEXT()))
+            .id(egui::Id::unique("pim_changelog"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(screen.center())
+            .frame(Self::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(620.0_f32.min(screen.width() - 80.0));
+                if log.loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Loading the notes of the new version...").size(11.5).color(DIM()));
+                    });
+                } else if let Some(error) = &log.error {
+                    ui.label(RichText::new(format!("The notes of the new version could not be loaded: {error}")).size(11.5).color(WARN()));
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("pim_changelog_scroll")
+                    .max_height((screen.height() - 190.0).clamp(160.0, 460.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (version, notes) in update::changelog_sections(&log.text) {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("Version {version}")).family(semibold()).size(15.0).color(ACCENT()));
+                                if version == update::APP_VERSION {
+                                    ui.label(RichText::new("installed").size(11.5).color(OK()));
+                                } else if update::is_newer(&version, update::APP_VERSION) {
+                                    ui.label(RichText::new("new").size(11.5).color(INFO()));
+                                }
+                            });
+                            ui.add_space(2.0);
+                            for note in notes {
+                                ui.horizontal_top(|ui| {
+                                    ui.add_space(4.0);
+                                    ui.label(RichText::new("\u{2022}").size(12.5).color(ACCENT()));
+                                    ui.add(egui::Label::new(RichText::new(note).size(12.5).color(TEXT())).wrap());
+                                });
+                                ui.add_space(3.0);
+                            }
+                            ui.add_space(8.0);
+                        }
+                    });
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if action_button(ui, "Close", true).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.changelog_open = open && !close;
+    }
+
     /// Help > "Sync with latest GitHub version": check, download, install and restart in one click.
     pub(crate) fn sync_latest(&mut self, ctx: &egui::Context) {
         self.updates_open = true;
@@ -354,6 +433,9 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.add_enabled_ui(!busy, |ui| action_button(ui, "Check for updates", true)).inner.clicked() {
                         update::check_async(&self.update_state, self.update_url_text.trim().to_string(), Some(ctx.clone()));
+                    }
+                    if action_button(ui, "Changelog", false).on_hover_text("What changed in every version").clicked() {
+                        self.open_changelog(ctx);
                     }
                 });
                 ui.add_space(8.0);
@@ -456,7 +538,11 @@ impl App {
                     return;
                 }
                 if cfg!(not(windows)) {
-                    ui.label(RichText::new("This is the full package: exit the app, unpack the file and run ./install.sh in the unpacked folder.").size(11.5).color(TEXT()));
+                    ui.label(RichText::new(if cfg!(target_os = "macos") {
+                        "This is the full package: exit the app, open the file and drag Pro Internet Manager to the Applications folder."
+                    } else {
+                        "This is the full package: exit the app, unpack the file and run ./install.sh in the unpacked folder."
+                    }).size(11.5).color(TEXT()));
                     ui.add_space(6.0);
                 }
                 ui.horizontal(|ui| {
@@ -729,6 +815,7 @@ impl App {
         };
         let mut update_now = false;
         let mut later = false;
+        let mut changelog = false;
         egui::Window::new(RichText::new("A new update is available").family(semibold()).size(15.0).color(TEXT()))
             .collapsible(false)
             .resizable(false)
@@ -755,8 +842,14 @@ impl App {
                     if action_button(ui, "Later", false).clicked() {
                         later = true;
                     }
+                    if action_button(ui, "Changelog", false).clicked() {
+                        changelog = true;
+                    }
                 });
             });
+        if changelog {
+            self.open_changelog(ctx);
+        }
         if update_now {
             crate::pimlog::info(format!("Update: user clicked Update in the prompt ({})", info.version));
             self.update_prompt = false;

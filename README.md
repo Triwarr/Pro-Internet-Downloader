@@ -1,6 +1,6 @@
 # Pro Internet Downloader
 
-Pro Internet Manager (by Triwar Design) is a fast, modern download manager for Windows and Linux. It downloads regular files and videos from sites such as YouTube, and picks up links straight from your browser with the "Pro Internet Manager Bridge" extension. Downloads (installer and portable zip) are on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases). It is free software under the GNU General Public License v3 (see [Source code](#source-code) and [License](#license)).
+Pro Internet Manager (by Triwar Design) is a fast, modern download manager for Windows, Linux and Mac. It downloads regular files and videos from sites such as YouTube, and picks up links straight from your browser with the "Pro Internet Manager Bridge" extension. Downloads (installer and portable zip) are on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases). It is free software under the GNU General Public License v3 (see [Source code](#source-code) and [License](#license)).
 
 ## What it does
 
@@ -57,8 +57,8 @@ Download the latest version from the [Releases page](https://github.com/Triwarr/
 A native Linux build (x86_64) is available as a separate release: `ProInternetManager-<version>-linux-x86_64.tar.gz` on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases) (tag `v<version>-linux`). It is made for CachyOS / Arch with KDE Plasma and should run on other modern x86_64 distributions (glibc 2.39 or newer). Automated tests run on Ubuntu 24.04 (X11).
 
 ```sh
-tar -xzf ProInternetManager-0.3.1-linux-x86_64.tar.gz
-cd ProInternetManager-0.3.1-linux-x86_64
+tar -xzf ProInternetManager-0.4.0-linux-x86_64.tar.gz
+cd ProInternetManager-0.4.0-linux-x86_64
 ./install.sh        # per-user install: ~/.local/opt, menu entry and icon, no root needed
 ```
 
@@ -73,11 +73,25 @@ cd ProInternetManager-0.3.1-linux-x86_64
 
 The signed Firefox add-on, **Pro Internet Manager Bridge**, is listed on [addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/). A version-independent [signed `.xpi`](https://addons.mozilla.org/firefox/downloads/latest/pro-internet-manager-bridge/latest.xpi) is also available. It also works in Firefox-based browsers such as Zen, LibreWolf and Floorp. The source is in `extensions/firefox/`.
 
+## Mac
+
+For macOS 11 or newer: tag `v<version>-macos` on the [Releases page](https://github.com/Triwarr/Pro-Internet-Downloader/releases). Take `apple-silicon.dmg` for a Mac with an M1 or newer, `intel.dmg` for an Intel Mac.
+
+1. Open the file and drag **Pro Internet Manager** to Applications.
+2. Open it. The first time, macOS warns that it cannot check the app, because it is not registered with Apple (that needs a paid developer account). Click Done.
+3. Open **System Settings > Privacy & Security** and click **Open Anyway**. This is needed once.
+
+- Closing the window keeps the app running in the menu bar (top right). To quit, choose Exit there.
+- Browsers: the signed add-on for Firefox and Zen, the `chromium-extension` folder for Chrome, Brave and Edge (Options > Browser bridge). There is no Safari extension.
+- Updates: **Update**, then **Apply update**. Settings and log: `~/Library/Application Support/Pro Internet Downloader`.
+- Tested automatically on macOS 15 (Intel) and macOS 26 (Apple silicon).
+
 ## Source code
 
 | Folder | Contents |
 | --- | --- |
-| `app/` | The app (Rust, egui), shared by Windows and Linux: `src/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `build-restyle.bat`, icons in `assets/`. Linux-only code: `src/tray_linux.rs`; OS helpers: `src/platform.rs` |
+| `app/` | The app (Rust, egui), shared by Windows, Linux and macOS: `src/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `build-restyle.bat`, icons in `assets/`. System-only code: `src/tray.rs` (Windows), `src/tray_linux.rs`, `src/tray_mac.rs`; OS helpers: `src/platform.rs` |
+| `macos/` | Mac packaging: `build-macos.sh`, signing, patch, `Info.plist`, README and notices |
 | `linux/` | Linux packaging: `build-linux.sh`, `install.sh`, `uninstall.sh`, README and notices, and `version.txt` (update source of older Linux versions) |
 | `extensions/firefox/` | Source of the Firefox extension "Pro Internet Manager Bridge" |
 | `extensions/chromium/` | Source of the Chromium extension (Chrome, Edge, Brave) |
@@ -89,11 +103,11 @@ Build the app (Windows):
 2. `cd app` and run `cargo build --release`, or run `build-restyle.bat`, which builds and copies the result to `Pro Internet Manager_restyle.exe` (log in `build.log`). Optional variables such as `VCVARS`, `PIM_SDKROOT` and `CARGO` are described at the top of the script.
 3. yt-dlp, ffmpeg and Deno are not in this repository. Put `yt-dlp.exe`, `ffmpeg.exe` and `deno.exe` next to the built exe.
 
-Update source: at every start the app reads the releases of this repository and offers the newest one for its system: tag `v<version>` for Windows, `v<version>-linux` for Linux. If a release has a `-patch.zip`, the app installs it itself; otherwise it downloads the Setup or tar.gz. Attach a patch only when nothing but the app changed. For your own fork, set `PIM_VERSION_URL` to `https://api.github.com/repos/<owner>/<repo>/releases` when you build.
+Update source: at every start the app reads the releases of this repository and offers the newest one for its system: tag `v<version>` for Windows, `v<version>-linux` for Linux, `v<version>-macos` for Mac. If a release has a `-patch.zip`, the app installs it itself; otherwise it downloads the Setup or tar.gz. Attach a patch only when nothing but the app changed. For your own fork, set `PIM_VERSION_URL` to `https://api.github.com/repos/<owner>/<repo>/releases` when you build.
 
 Build the Linux release (on Linux): install Rust (stable) and ImageMagick, then run `linux/build-linux.sh`. It builds the app, downloads yt-dlp, ffmpeg and Deno, and writes `linux/dist/ProInternetManager-<version>-linux-x86_64.tar.gz` and a small `-patch.zip` for the built-in updater. On CachyOS / Arch: `sudo pacman -S rustup imagemagick unzip && rustup default stable`.
 
-Make a complete release for Windows and Linux: run the "Release" workflow in the Actions tab. It builds and tests everything and puts the files on the GitHub releases. The steps are at the top of `.github/workflows/release.yml`.
+Make a complete release for Windows, Linux and Mac: run the "Release" workflow in the Actions tab. It builds and tests everything and puts the files on the GitHub releases. The steps are at the top of `.github/workflows/release.yml`.
 
 Build only the installer yourself: run `installer\build.ps1` in PowerShell after building the app. Put `yt-dlp.exe`, `ffmpeg.exe`, `deno.exe`, `FFMPEG-NOTICE.txt` and `YT-DLP-NOTICE.txt` in `installer\payload-src` (or set `PIM_PAYLOAD_DIR`). The background picture of the official installer is not included; without `installer\assets\background.jpg` Setup uses a plain background.
 
@@ -106,6 +120,11 @@ Pro Internet Manager is free software: you can redistribute it and/or modify it 
 Third-party components keep their own licenses: yt-dlp (Unlicense), ffmpeg (GPL), Deno (MIT) and the Rust crates listed in `app/Cargo.lock`.
 
 ## Patch notes
+
+### 0.4.0 (Windows, Linux and Mac)
+- New: Pro Internet Manager for Mac (Apple silicon and Intel): menu bar icon, progress windows, start on login, browser bridge and built-in updates.
+- New: a Changelog button on the update screen (also in the Help menu) shows what changed in every version. When an update is waiting it also shows what is new in that version.
+- Fixed: a long error text pushed the buttons out of the "Download failed" window.
 
 ### 0.3.1 (Windows and Linux)
 - Fixed: the app crashed when a download started while its main window was hidden in the tray (for example a download from the browser extension). The progress window now opens there too.

@@ -43,17 +43,34 @@ fn initial_download_url(info: &UpdateInfo) -> String {
     if info.url.is_empty() { DOWNLOAD_URL.to_string() } else { info.url.clone() }
 }
 
-/// Newest release for this system in a GitHub releases list. Linux releases have a tag that ends
+/// End of the release tag for this system (Windows: a plain version tag).
+#[cfg(windows)]
+const TAG_SUFFIX: &str = "";
+#[cfg(target_os = "linux")]
+const TAG_SUFFIX: &str = "-linux";
+#[cfg(target_os = "macos")]
+const TAG_SUFFIX: &str = "-macos";
+/// End of the file names for this system: the patch and the full package.
+#[cfg(windows)]
+const FILES: (&str, &str) = ("-patch.zip", "-Setup.exe");
+#[cfg(target_os = "linux")]
+const FILES: (&str, &str) = ("-patch.zip", "-linux-x86_64.tar.gz");
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const FILES: (&str, &str) = ("-macos-apple-silicon-patch.zip", "-macos-apple-silicon.dmg");
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+const FILES: (&str, &str) = ("-macos-intel-patch.zip", "-macos-intel.dmg");
+
+/// Newest release for this system in a GitHub releases list (macOS: tags with `-macos`). Linux releases have a tag that ends
 /// in `-linux`, Windows releases a plain version tag. Drafts, pre-releases and releases without a
 /// usable file are skipped. A `-patch.zip` is preferred (it is applied by the app itself); attach
 /// one only when nothing but the app changed. GitHub gives the size and SHA-256 of every file.
-fn parse_releases(text: &str, linux: bool, allow_patch: bool) -> Result<UpdateInfo, String> {
+fn parse_releases(text: &str, allow_patch: bool) -> Result<UpdateInfo, String> {
     let list: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|e| format!("The list of releases is not valid: {e}"))?;
     let mut best: Option<UpdateInfo> = None;
     for release in &list {
         let flag = |k: &str| release.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
         let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
-        let version = if linux { tag.strip_suffix("-linux") } else { Some(tag) };
+        let version = tag.strip_suffix(TAG_SUFFIX);
         let Some(version) = version.map(|v| v.trim_start_matches(['v', 'V'])) else { continue };
         let plain = version.split('.').count() == 3 && version.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
         if flag("draft") || flag("prerelease") || !plain || best.as_ref().is_some_and(|b| !is_newer(version, &b.version)) {
@@ -67,6 +84,7 @@ fn parse_releases(text: &str, linux: bool, allow_patch: bool) -> Result<UpdateIn
                     version: version.to_string(),
                     file: text("name").to_string(),
                     url: text("browser_download_url").to_string(),
+                    changelog: changelog_url(release.get("html_url").and_then(|v| v.as_str()).unwrap_or("")),
                     size: asset.get("size").and_then(|v| v.as_u64()),
                     sha256: sha256.map(str::to_ascii_lowercase),
                     kind: kind.to_string(),
@@ -74,8 +92,8 @@ fn parse_releases(text: &str, linux: bool, allow_patch: bool) -> Result<UpdateIn
                 })
             })
         };
-        let patch = if allow_patch { pick("-patch.zip", "patch") } else { None };
-        let full = || if linux { pick("-linux-x86_64.tar.gz", "full") } else { pick("-Setup.exe", "installer") };
+        let patch = if allow_patch { pick(FILES.0, "patch") } else { None };
+        let full = || pick(FILES.1, if cfg!(windows) { "installer" } else { "full" });
         if let Some(info) = patch.or_else(full) {
             best = Some(info);
         }
@@ -117,6 +135,8 @@ pub struct UpdateInfo {
     pub size: Option<u64>,
     /// `type=` in the version file: "patch" (zip applied by the built-in updater), "installer" or "".
     pub kind: String,
+    /// Complete changelog of that release (patchnotes.txt at its tag); empty = unknown.
+    pub changelog: String,
     /// Direct link to the file (releases list); empty = look it up behind DOWNLOAD_URL.
     pub url: String,
 }
@@ -245,7 +265,7 @@ pub fn parse_version_file(text: &str) -> Result<UpdateInfo, String> {
     if text.starts_with('[') {
         // Linux has no administrator prompt: without write access, use the full package.
         let allow_patch = cfg!(windows) || install_dir().is_some_and(|d| dir_writable(&d));
-        return parse_releases(text, cfg!(target_os = "linux"), allow_patch);
+        return parse_releases(text, allow_patch);
     }
     let mut info = UpdateInfo::default();
     if text.starts_with('{') {
@@ -399,6 +419,70 @@ pub fn notes_section(text: &str, version: &str) -> Option<String> {
         }
     }
     (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// patchnotes.txt in the source of a release: `https://github.com/<owner>/<repo>/releases/tag/<tag>`
+/// becomes `https://raw.githubusercontent.com/<owner>/<repo>/<tag>/app/patchnotes.txt`.
+/// Any other address (tests) is used as it is.
+fn changelog_url(release: &str) -> String {
+    match release.strip_prefix("https://github.com/").and_then(|r| r.split_once("/releases/tag/")) {
+        Some((repo, tag)) => format!("https://raw.githubusercontent.com/{repo}/{tag}/app/patchnotes.txt"),
+        None => release.to_string(),
+    }
+}
+
+/// What the Changelog window shows.
+#[derive(Clone, Default)]
+pub struct Changelog {
+    pub text: String,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+pub type SharedChangelog = std::sync::Arc<std::sync::Mutex<Changelog>>;
+
+/// Starts with the built-in patch notes (works offline). When a newer version is waiting
+/// (`online` is its changelog), those are replaced by the notes of that version.
+pub fn load_changelog(shared: &SharedChangelog, online: String, ctx: egui::Context) {
+    let put = |value: Changelog| *shared.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    put(Changelog { text: PATCH_NOTES.into(), loading: !online.is_empty(), error: None });
+    if online.is_empty() {
+        return;
+    }
+    let shared = shared.clone();
+    thread::spawn(move || {
+        let get = || -> Result<String, String> {
+            let response = client(Duration::from_secs(20))?.get(&online).send().map_err(|e| readable(&e))?;
+            if !response.status().is_success() {
+                return Err(format!("GitHub answered HTTP {}.", response.status()));
+            }
+            let mut body = String::new();
+            response.take(512 * 1024).read_to_string(&mut body).map_err(|e| e.to_string())?;
+            if changelog_sections(&body).is_empty() { Err("The changelog on GitHub is not readable.".into()) } else { Ok(body) }
+        };
+        let value = match get() {
+            Ok(text) => Changelog { text, ..Default::default() },
+            Err(error) => {
+                crate::pimlog::warn(format!("Changelog: {error}"));
+                Changelog { text: PATCH_NOTES.into(), loading: false, error: Some(error) }
+            }
+        };
+        *shared.lock().unwrap_or_else(|e| e.into_inner()) = value;
+        ctx.request_repaint();
+    });
+}
+
+/// (version, notes) for every `Version x.y.z` heading, newest first as in the file.
+pub fn changelog_sections(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(version) = line.strip_prefix("Version ").filter(|v| parse_semver(v).is_some()) {
+            out.push((version.trim().to_string(), Vec::new()));
+        } else if let (Some((_, notes)), false) = (out.last_mut(), line.is_empty()) {
+            notes.push(line.trim_start_matches("- ").to_string());
+        }
+    }
+    out
 }
 
 /// Built-in patch notes of `version` (for the "This app has been updated" prompt).
@@ -683,10 +767,10 @@ fn wanted_names(info: &UpdateInfo) -> Vec<String> {
     if !info.file.trim().is_empty() {
         names.push(info.file.trim().to_string());
     }
-    if cfg!(not(windows)) && info.is_patch() {
+    if cfg!(target_os = "linux") && info.is_patch() {
         names.push(format!("ProInternetManager-{v}-linux-x86_64-patch.zip"));
     } else if cfg!(not(windows)) {
-        names.push(format!("ProInternetManager-{v}-linux-x86_64.tar.gz"));
+        names.push(format!("ProInternetManager-{v}{}", if info.is_patch() { FILES.0 } else { FILES.1 }));
     } else if info.is_patch() {
         names.push(format!("ProInternetManager-{v}-patch.zip"));
     } else {
@@ -1288,6 +1372,18 @@ pub fn verify_patch(zip: &Path) -> Result<PatchManifest, String> {
 
 /// True when a file can be created in `dir` (false for Program Files without admin rights).
 pub fn dir_writable(dir: &Path) -> bool {
+    // macOS: only ask, a test file would change the signed app.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(dir.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    test_write(dir)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn test_write(dir: &Path) -> bool {
     let probe = dir.join(format!(".pim_write_test_{}", std::process::id()));
     match fs::File::create(&probe) {
         Ok(file) => {
@@ -1318,8 +1414,14 @@ fn wide(text: &str) -> Vec<u16> {
 pub fn start_patch_apply(zip: &Path, restart_args: &[String]) -> Result<bool, String> {
     let manifest = verify_patch(zip)?;
     let exe = std::env::current_exe().map_err(|e| format!("could not find the running exe: {e}"))?;
-    let target = exe.parent().ok_or("could not find the install folder")?.to_path_buf();
-    let exe_name = exe.file_name().and_then(|n| n.to_str()).ok_or("exe name is not valid")?.to_string();
+    let folder = exe.parent().ok_or("could not find the install folder")?;
+    let name = exe.file_name().and_then(|n| n.to_str()).ok_or("exe name is not valid")?;
+    let (target, exe_name) = if cfg!(target_os = "macos") {
+        // A patch also has the version (Info.plist) and the signature: work from Contents.
+        (folder.parent().ok_or("could not find the app folder")?.to_path_buf(), format!("MacOS/{name}"))
+    } else {
+        (folder.to_path_buf(), name.to_string())
+    };
     let dir = updates_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let updater = dir.join(format!("pim-updater-{}{}", std::process::id(), std::env::consts::EXE_SUFFIX));
@@ -1409,7 +1511,24 @@ pub fn take_last_result() -> Option<(bool, String, String)> {
     Some((ok, version, message))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn wait_for_pid(pid: u32, timeout: Duration) -> bool {
+    let start = std::time::Instant::now();
+    // No output: gone. State Z: exited, not yet collected by its parent.
+    let running = || {
+        let out = std::process::Command::new("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output();
+        out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().chars().next().is_some_and(|c| c != 'Z'))
+    };
+    while running() {
+        if start.elapsed() > timeout {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
 fn wait_for_pid(pid: u32, timeout: Duration) -> bool {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     let start = std::time::Instant::now();
@@ -1513,7 +1632,8 @@ pub fn run_updater(args: &[String]) -> i32 {
     let outcome = apply_patch(&zip, &target, &exe_name, &from);
     let code = match &outcome {
         Ok(version) => {
-            let message = format!("Updated to version {version}. A backup of the replaced files is in _backup_{from}.");
+            let backup = if cfg!(target_os = "macos") { backup_dir(&target, &from).display().to_string() } else { format!("_backup_{from}") };
+            let message = format!("Updated to version {version}. A backup of the replaced files is in {backup}.");
             crate::pimlog::info(format!("Updater: {message}"));
             write_result(true, version, &message);
             0
@@ -1528,6 +1648,8 @@ pub fn run_updater(args: &[String]) -> i32 {
         let started = if elevated {
             // Do not start the app with administrator rights: let Explorer start it as the user.
             if cfg!(windows) { std::process::Command::new("explorer.exe").arg(&main_exe).spawn().map(|_| ()) } else { std::process::Command::new(&main_exe).args(&restart_args).current_dir(&target).spawn().map(|_| ()) }
+        } else if let (true, Some(app)) = (cfg!(target_os = "macos"), target.parent()) {
+            std::process::Command::new("/usr/bin/open").arg("-n").arg(app).arg("--args").args(&restart_args).spawn().map(|_| ())
         } else {
             std::process::Command::new(&main_exe).args(&restart_args).current_dir(&target).spawn().map(|_| ())
         };
@@ -1539,13 +1661,19 @@ pub fn run_updater(args: &[String]) -> i32 {
     code
 }
 
+/// Next to the app; on macOS outside it, extra files would break the signature.
+fn backup_dir(target: &Path, from: &str) -> PathBuf {
+    let base = if cfg!(target_os = "macos") { updates_dir() } else { target.to_path_buf() };
+    base.join(format!("_backup_{from}"))
+}
+
 /// Backup, copy, verify; on any error everything written so far is rolled back.
 fn apply_patch(zip: &Path, target: &Path, exe_name: &str, from: &str) -> Result<String, String> {
     let (manifest, files) = load_patch(zip).map_err(|e| format!("Update not applied: the patch is not valid ({e})."))?;
     if !target.is_dir() {
         return Err(format!("Update not applied: install folder {} does not exist.", target.display()));
     }
-    let backup_dir = target.join(format!("_backup_{from}"));
+    let backup_dir = backup_dir(target, from);
     let mut plan = Vec::new();
     for (file, bytes) in files {
         let rel = if file.role == "main" { PathBuf::from(exe_name) } else { safe_relative(&file.path)? };

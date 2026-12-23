@@ -311,7 +311,12 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) 
             Status::Error => {
                 info_row(ui, "Downloaded", value(if total > 0 { format!("{} of {}", human(done), human(total)) } else { human(done) }));
                 let reason = job.short_error().unwrap_or_else(|| "Unknown error (see the log)".into());
-                info_row(ui, "Reason", RichText::new(reason).size(12.5).color(ERR()));
+                ui.horizontal_top(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(130.0, 18.0), Sense::hover());
+                    ui.painter().text(pos2(rect.left(), rect.center().y), egui::Align2::LEFT_CENTER, "Reason", egui::FontId::proportional(12.5), DIM());
+                    // 0.4.0: a long reason wraps, it used to push the buttons out of the window.
+                    ui.add(egui::Label::new(RichText::new(reason).size(12.5).color(ERR())).wrap());
+                });
             }
             _ => {
                 info_row(ui, "File size", value(if total > 0 { human(total) } else { "Unknown".into() }));

@@ -300,7 +300,8 @@ fn do_update(force_local: bool) -> Result<String, String> {
     let target = if in_local {
         current.clone()
     } else if in_app {
-        let writable = !force_local && crate::update::dir_writable(current.parent().unwrap_or(&app));
+        // macOS: never change a file inside the signed app.
+        let writable = !force_local && !cfg!(target_os = "macos") && crate::update::dir_writable(current.parent().unwrap_or(&app));
         if writable {
             current.clone()
         } else {
