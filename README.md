@@ -1,5 +1,12 @@
 # Pro Internet Manager
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/header-still.webp">
+    <img src="docs/header.webp" width="100%" alt="Animation: a download starts in the browser, comes in through several connections, continues after an expired link, and is checked with SHA-256. For Windows, Linux and Mac.">
+  </picture>
+</p>
+
 Pro Internet Manager (by Triwar Design) is a free, fast and modern download manager for Windows, Linux and Mac. It downloads regular files and videos from sites such as YouTube, and picks up links straight from your browser with the "Pro Internet Manager Bridge" extension. **[Download](https://github.com/Triwarr/Pro-Internet-Manager/releases/latest)** · **[User guide](docs/USER-GUIDE.md)**
 
 Everything runs on your own computer. It is free software under the GNU General Public License v3 (see [Source code](#source-code) and [License](#license)).
@@ -125,7 +132,7 @@ The signed Firefox add-on, **Pro Internet Manager Bridge**, is listed on [addons
 | `extensions/chromium/` | Source of the Chromium extension (Chrome, Edge, Brave) |
 | `installer/` | Source of the Windows installer (`InstallerPIM.cs`, C# / WinForms) and its build script `build.ps1` |
 | `installer/signatures/` | Public key and signatures of the releases, and how to sign one |
-| `docs/` | [User guide](docs/USER-GUIDE.md) and the screenshots of this README (made with `tests/screenshots_windows.ps1`) |
+| `docs/` | [User guide](docs/USER-GUIDE.md) and the screenshots of this README (made with `tests/screenshots_windows.ps1`). The animation at the top is made with `docs/animation/render.py` |
 | `tests/` | Tests of the finished packages. The tests of the download engine are in `app/src/download_tests.rs` (`cargo test`) |
 
 Build the app (Windows):

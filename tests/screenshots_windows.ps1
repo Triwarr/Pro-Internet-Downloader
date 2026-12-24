@@ -1,5 +1,5 @@
 # Takes the screenshots of the README from the preview mode of the app (sample data, no network).
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -45,14 +45,18 @@ $shots = [ordered]@{
   'download-window' = '--demo-window=progress'; 'checksum' = '--demo-window=checksum'
 }
 foreach ($name in $shots.Keys) {
+  if ($Only -and $name -ne 'warm-up' -and $name -notin $Only) { continue }
   $p = Start-Process $Exe "--demo `"--folder=D:\Downloads`" $($shots[$name])" -PassThru
   foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break } }
   if ($shots[$name] -like '*--demo-window=*') {
     Start-Sleep 4; $h = [Shot]::Second($p.Id); if ($h -eq 0) { throw "No download window for $name" }
     [Shot]::SetWindowPos($h, [IntPtr](-1), 60, 60, 0, 0, 1) | Out-Null   # keep its size
   } else {
-    $h = $p.MainWindowHandle
-    [Shot]::SetWindowPos($h, [IntPtr](-1), 10, 10, 1296, 843, 0) | Out-Null
+    # Twice: right after the start the app can still place its window itself.
+    foreach ($i in 1..2) {
+      $p.Refresh(); $h = $p.MainWindowHandle
+      [Shot]::SetWindowPos($h, [IntPtr](-1), 10, 10, 1296, 843, 0) | Out-Null; Start-Sleep 2
+    }
   }
   [Shot]::SetForegroundWindow($h) | Out-Null; [Shot]::SetCursorPos(1, 1) | Out-Null
   Start-Sleep 4
