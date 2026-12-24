@@ -53,7 +53,7 @@ $shots = [ordered]@{
 foreach ($name in $shots.Keys) {
   if ($Only -and $name -ne 'warm-up' -and $name -notin $Only) { continue }
   $p = Start-Process $Exe "--demo `"--folder=D:\Downloads`" $($shots[$name])" -PassThru
-  foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break } }
+  foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; if ([Shot]::Main($p.Id) -ne 0) { break } }
   if ($shots[$name] -like '*--demo-window=*') {
     Start-Sleep 4; $h = [Shot]::Second($p.Id); if ($h -eq 0) { throw "No download window for $name" }
     [Shot]::SetWindowPos($h, [IntPtr](-1), 60, 60, 0, 0, 1) | Out-Null   # keep its size
