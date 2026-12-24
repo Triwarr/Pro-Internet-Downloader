@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Dist, [Parameter(Mandatory)][string]$Previo
 $ErrorActionPreference = 'Stop'
 $Dist = (Resolve-Path $Dist).Path; $PreviousSetup = (Resolve-Path $PreviousSetup).Path
 $Dir = 'C:\pim test'; $Exe = "$Dir\Pro Internet Manager.exe"
-$Log = Join-Path $env:APPDATA 'Pro Internet Downloader\logs\pim.log'
+$Log = Join-Path $env:APPDATA 'Pro Internet Manager\logs\pim.log'
 function Run($file, $arguments, $what) {
   $p = Start-Process $file $arguments -PassThru; $null = $p.Handle
   if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "$what did not finish" }
@@ -13,7 +13,9 @@ function Run($file, $arguments, $what) {
 }
 function Probe($file, $want) {
   Run $file '--version-probe' "start $file"
-  $line = Select-String -Path $Log -Pattern 'Version probe:' | Select-Object -Last 1
+  # Up to 0.4.0 the data folder had another name.
+  $source = if ([version]$want -lt [version]'0.5.0') { $Log.Replace('Pro Internet Manager\logs', 'Pro Internet Downloader\logs') } else { $Log }
+  $line = Select-String -Path $source -Pattern 'Version probe:' | Select-Object -Last 1
   if ($line.Line -notmatch [regex]::Escape("Pro Internet Manager $want at")) { throw "Wrong version: $($line.Line)" }
   "OK: version $want"
 }
@@ -27,6 +29,10 @@ Copy-Item $Exe "$env:TEMP\pim-updater-test.exe" -Force
 Run "$env:TEMP\pim-updater-test.exe" "`"--apply-update=$zip`" `"--target=$Dir`" `"--exe-name=Pro Internet Manager.exe`" --from-version=$From" "patch $From -> $Version with the $From updater"
 if ((Get-FileHash $Exe).Hash -ne $want) { throw 'The patched exe is not the new exe' }
 Probe $Exe $Version
+if (Test-Path "$env:APPDATA\Pro Internet Downloader") { throw 'The old data folder is still there' }
+if (-not (Select-String -Path $Log -Pattern "Pro Internet Manager $([regex]::Escape($From)) at" -Quiet)) { throw 'The old log was not taken over' }
+if (-not (Select-String -Path "$Dir\chromium-extension\background.js" -Pattern 'appWaitsForLink' -Quiet)) { throw 'The browser extension was not updated' }
+'OK: data folder renamed, extension updated'
 
 Run $PreviousSetup "/silent /log=C:\setup.log `"/dir=$Dir`"" "go back to $From"
 Probe $Exe $From
@@ -50,16 +56,17 @@ function Check($arguments) {
 $out = Check '--check-update-selftest'; $out | Select-String 'version source|RESULT'
 if (-not ($out -match 'RESULT: (up to date|update available)')) { throw 'The update check on GitHub failed' }
 Copy-Item $Exe C:\installed.exe
-foreach ($mode in 'bad', '') {
-  $fake = Start-Process python "`"$PSScriptRoot\fake_releases.py`" C:\installed.exe `"Pro Internet Manager.exe`" 8766 $(if ($mode) { 'bad' } else { 'good' })" -PassThru -RedirectStandardOutput C:\fake.txt
+$key = & python "$PSScriptRoot\fake_releases.py" --key
+foreach ($mode in 'bad', 'forged', 'unsigned', 'good') {
+  $fake = Start-Process python "`"$PSScriptRoot\fake_releases.py`" C:\installed.exe `"Pro Internet Manager.exe`" 8766 $mode" -PassThru -RedirectStandardOutput C:\fake.txt
   try {
     Start-Sleep 6
-    $out = Check '"--check-update-selftest=http://127.0.0.1:8766/releases" --apply'; $out
+    $out = Check "`"--check-update-selftest=http://127.0.0.1:8766/releases`" --test-update-key=$key --apply"; $out
   } finally { Stop-Process -Id $fake.Id -Force }
   $now = (Get-FileHash $Exe).Hash
-  if ($mode) {
-    if ($now -ne $want -or -not ($out -match 'sha256\) mismatch')) { throw 'An update with a wrong checksum was not refused' }
-    'OK: update with a wrong checksum refused'
+  if ($mode -ne 'good') {
+    if ($now -ne $want -or -not ($out -match 'DOWNLOAD: FAILED')) { throw "An update was not refused: $mode" }
+    "OK: $mode update refused"
   } else {
     if ($now -ne (Get-Content C:\fake.txt -First 1).Trim()) { throw 'The update was not installed' }
     if (-not ($out -match 'Updater: restarted')) { throw 'The app was not restarted' }

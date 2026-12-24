@@ -11,7 +11,7 @@ Keep all files together in the same folder:
 - deno.exe                  JavaScript runtime that yt-dlp uses
 - ffmpeg.exe                merges video and audio, HLS/DASH streams
 
-Settings and logs are stored in %APPDATA%\Pro Internet Downloader
+Settings and logs are stored in %APPDATA%\Pro Internet Manager
 (logs\pim.log, config.json). The portable copy uses the same settings as an
 installed copy on this PC.
 
@@ -21,6 +21,8 @@ before you start the portable copy.
 
 The browser extension is not included; use the Setup to install it.
 To remove the portable copy, delete the folder (and optionally the settings folder above).
+
+User guide: https://github.com/Triwarr/Pro-Internet-Manager/blob/main/docs/USER-GUIDE.md
 
 What's new in {VERSION}
 {NEW}

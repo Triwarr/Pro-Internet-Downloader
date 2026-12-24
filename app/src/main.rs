@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -43,11 +43,16 @@ macro_rules! bin_dir {
 }
 
 mod autostart;
+mod download;
 mod extras_ui;
+mod import_ui;
 mod paths;
 mod pimlog;
 mod platform;
+mod power;
 mod progress_ui;
+mod queue;
+mod refresh;
 mod theme;
 #[cfg(windows)]
 mod tray;
@@ -59,8 +64,10 @@ mod tray;
 mod tray;
 mod ui;
 mod update;
+mod verify;
 mod ytdlp_update;
 
+use download::{filename_from_url, http_download};
 use theme::ThemeKind;
 
 const CHUNK: usize = 64 * 1024;
@@ -113,6 +120,17 @@ struct Job {
     segments: Arc<Mutex<Vec<Segment>>>,
     /// 0.3.0: resume capability from the probe: 0 unknown, 1 yes, 2 no.
     resumable: Arc<std::sync::atomic::AtomicU8>,
+    /// 0.5.0: number of the current run; `start` and `stop` raise it.
+    epoch: Arc<AtomicU64>,
+    /// 0.5.0: held while a run writes to the part files, so two runs never write at once.
+    run: Arc<Mutex<()>>,
+    /// 0.5.0: HTTP status with which the server refused the link (0 = none).
+    refused: Arc<std::sync::atomic::AtomicU16>,
+    /// 0.5.0: SHA-256 of the finished file, and the one it must have (pasted by the user).
+    hash: verify::Shared,
+    expected: Arc<Mutex<String>>,
+    /// 0.5.0: name of the folder with the parts, the same after a restart.
+    uuid: String,
 }
 
 /// 0.3.0: one connection of a download: its byte range and live state.
@@ -171,7 +189,50 @@ impl Job {
             id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             segments: Arc::new(Mutex::new(Vec::new())),
             resumable: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            epoch: Arc::new(AtomicU64::new(0)),
+            run: Arc::new(Mutex::new(())),
+            refused: Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            hash: Default::default(),
+            expected: Default::default(),
+            uuid: download::new_uuid(),
         }
+    }
+
+    /// Stops the current run; it ends at its next read.
+    pub(crate) fn stop(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    /// Pauses a running (or waiting) download.
+    pub(crate) fn pause(&self) {
+        self.stop();
+        self.change_status(|now| matches!(now, Status::Downloading | Status::Queued), Status::Paused);
+    }
+
+    /// Folder for the parts of this download only.
+    pub(crate) fn work_dir(&self) -> PathBuf {
+        self.dest.join(".pim").join(&self.uuid)
+    }
+
+    pub(crate) fn expected(&self) -> String {
+        self.expected.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The server refused the link in a way that means it has probably expired.
+    pub(crate) fn link_expired(&self) -> bool {
+        self.can_refresh() && self.status() == Status::Error && matches!(self.refused.load(Ordering::Relaxed), 401 | 403 | 410)
+    }
+
+    /// "Refresh download address" is possible (yt-dlp finds the real address itself every time).
+    pub(crate) fn can_refresh(&self) -> bool {
+        !self.ytdlp && matches!(self.status(), Status::Paused | Status::Error | Status::Queued)
+    }
+
+    /// Remembers a refusal of the link and returns the error text.
+    fn refuse(&self, code: u16) -> String {
+        self.refused.store(code, Ordering::Relaxed);
+        reqwest::StatusCode::from_u16(code).map(|c| format!("HTTP {c}")).unwrap_or_else(|_| format!("HTTP {code}"))
     }
 
     pub(crate) fn segments(&self) -> Vec<Segment> {
@@ -198,6 +259,17 @@ impl Job {
 
     fn set_status(&self, value: Status) {
         *self.status.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+
+    /// Checks and changes the status in one step: a download can finish on its own thread at the
+    /// same moment, and "Done" must never be overwritten.
+    fn change_status(&self, when: impl Fn(Status) -> bool, value: Status) -> bool {
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        let change = when(*status);
+        if change {
+            *status = value;
+        }
+        change
     }
 
     fn set_error(&self, message: String) {
@@ -323,12 +395,14 @@ fn human_time(seconds: u64) -> String {
 /// 0.2.2: one short line for the row (the complete yt-dlp / ffmpeg / HTTP text stays in pim.log).
 fn short_reason(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    let known: [(&[&str], &str); 18] = [
+    let known: [(&[&str], &str); 20] = [
         (&["sign in to confirm", "confirm you\u{2019}re not a bot", "confirm you're not a bot"], "YouTube asks to sign in (cookies needed)"),
         (&["private video"], "Private video"),
         (&["video unavailable", "this video is not available"], "Video unavailable"),
         (&["members-only", "join this channel"], "Members-only video"),
         (&["requested format is not available"], "Requested quality not available"),
+        (&["http 401"], "Server asks for a login (HTTP 401)"),
+        (&["http 410"], "The link has expired (HTTP 410)"),
         (&["http error 403", "403 forbidden", "http 403"], "Server refused access (HTTP 403)"),
         (&["http error 404", "404 not found", "http 404"], "Not found on the server (HTTP 404)"),
         (&["http error 429", "too many requests"], "Too many requests (HTTP 429), try later"),
@@ -340,8 +414,8 @@ fn short_reason(error: &str) -> String {
         (&["could not be started"], "Helper program could not be started"),
         (&["os error 112", "no space left", "not enough space"], "Disk is full"),
         (&["os error 5", "access is denied", "permission denied"], "No write access to the folder"),
-        (&["server no longer supports resume"], "Server does not support resume"),
-        (&["server ignored range request"], "Server does not support segments"),
+        (&["bytes instead of", "the connection ended after"], "The file did not arrive completely, try again"),
+        (&["connection lost"], "The connection was lost, try again"),
     ];
     for (needles, text) in known {
         if needles.iter().any(|n| lower.contains(n)) {
@@ -370,11 +444,6 @@ fn short_reason(error: &str) -> String {
     short
 }
 
-struct Probe {
-    len: Option<u64>,
-    ranges: bool,
-}
-
 fn client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .user_agent("RustDownloadManager/0.1")
@@ -396,107 +465,17 @@ fn with_headers(mut request: reqwest::blocking::RequestBuilder, headers: &[(Stri
     request
 }
 
-fn probe(client: &reqwest::blocking::Client, url: &str, headers: &[(String, String)]) -> Result<Probe, String> {
-    let mut len = None;
-    let mut ranges = false;
-    if let Ok(response) = with_headers(client.head(url), headers).send() {
-        // 0.3.0: for HEAD, `content_length()` is the (empty) body, always 0. Read the header,
-        // otherwise every download lost its size and ran on a single connection.
-        len = response
-            .headers()
-            .get(reqwest::header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|l| *l > 0 && response.status().is_success());
-        ranges = response
-            .headers()
-            .get(reqwest::header::ACCEPT_RANGES)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.to_ascii_lowercase().contains("bytes"));
-    }
-    if len.is_none() || !ranges {
-        if let Ok(response) = with_headers(client.get(url), headers)
-            .header(reqwest::header::RANGE, "bytes=0-0")
-            .send()
-        {
-            if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-                ranges = true;
-                if len.is_none() {
-                    len = response
-                        .headers()
-                        .get(reqwest::header::CONTENT_RANGE)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(parse_total);
-                }
-            } else if len.is_none() {
-                len = response.content_length();
-            }
-        }
-    }
-    Ok(Probe { len, ranges })
-}
-
-fn filename_from_url(url: &str) -> String {
-    let path = url.split(['?', '#']).next().unwrap_or(url);
-    let name = path.rsplit('/').find(|s| !s.is_empty()).unwrap_or("download");
-    let decoded = percent_decode(name);
-    let cleaned: String = decoded
-        .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
-        .collect();
-    let cleaned = cleaned.trim_matches(['.', ' ']).to_string();
-    if cleaned.is_empty() { "download".to_string() } else { cleaned }
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = &input[i + 1..i + 3];
-            if let Ok(value) = u8::from_str_radix(hex, 16) {
-                out.push(value);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
-fn parse_total(value: &str) -> Option<u64> {
-    value.rsplit('/').next()?.trim().parse().ok()
-}
-
-fn unique_path(dest: &Path, name: &str) -> PathBuf {
-    let initial = dest.join(name);
-    if !initial.exists() {
-        return initial;
-    }
-    let path = Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("download");
-    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-    for n in 1..10000 {
-        let candidate = if ext.is_empty() {
-            dest.join(format!("{stem} ({n})"))
-        } else {
-            dest.join(format!("{stem} ({n}).{ext}"))
-        };
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    initial
-}
-
 fn start(job: &Job) {
-    job.cancel.store(false, Ordering::SeqCst);
+    if !job.change_status(|now| now != Status::Done, Status::Downloading) {
+        return;
+    }
+    let epoch = job.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+    // An earlier run that is still ending must not go on writing next to the new one.
+    job.cancel.store(true, Ordering::SeqCst);
+    job.refused.store(0, Ordering::Relaxed);
+    *job.hash.lock().unwrap_or_else(|e| e.into_inner()) = verify::Hash::None;
     job.set_error(String::new());
     job.set_segments(Vec::new());
-    job.set_status(Status::Downloading);
     pimlog::info(format!(
         "Download start: '{}' kind={} url={} connections={} quality={} headers=[{}]",
         job.name,
@@ -509,8 +488,26 @@ fn start(job: &Job) {
     let job = job.clone();
     ACTIVE_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
     thread::spawn(move || {
+        let run = job.run.clone();
+        let guard = run.lock().unwrap_or_else(|e| e.into_inner());
+        let current = || job.epoch.load(Ordering::SeqCst) == epoch;
+        if current() {
+            job.cancel.store(false, Ordering::SeqCst);
+        }
+        // Stopped (or started once more) while the earlier run was ending.
+        if !current() || job.status() == Status::Done {
+            if !current() {
+                job.cancel.store(true, Ordering::SeqCst);
+            }
+            ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
+            return;
+        }
+        job.set_segments(Vec::new());
+        job.set_error(String::new());
+        job.change_status(|now| now != Status::Done, Status::Downloading);
         let started = Instant::now();
-        let result = download(&job);
+        let result = if job.stream { stream_download(&job) } else { http_download(&job) };
+        drop(guard);
         ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
         match result {
             Ok(()) => {
@@ -621,7 +618,7 @@ fn find_ffmpeg() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn ytdlp_cookie_file(job: &Job) -> Result<Option<PathBuf>, String> {
+fn ytdlp_cookie_file(job: &Job) -> Result<Option<TempFile>, String> {
     let Some((_, cookie_header)) = job
         .headers
         .iter()
@@ -661,13 +658,92 @@ fn ytdlp_cookie_file(job: &Job) -> Result<Option<PathBuf>, String> {
     if cookie_file.lines().count() <= 1 {
         return Ok(None);
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    let path = std::env::temp_dir().join(format!("rdm-ytdlp-{}-{stamp}.cookies", std::process::id()));
-    fs::write(&path, cookie_file).map_err(|e| format!("cookie file: {e}"))?;
-    Ok(Some(path))
+    let path = std::env::temp_dir().join(format!("pim-ytdlp-{}.cookies", download::new_uuid()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        // Only this user may read it.
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path).map_err(|e| format!("cookie file: {e}"))?;
+    let guard = TempFile(path);
+    file.write_all(cookie_file.as_bytes()).map_err(|e| format!("cookie file: {e}"))?;
+    Ok(Some(guard))
+}
+
+/// A file that is deleted when it is no longer used, also after an error.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// yt-dlp and ffmpeg run in a process group of their own, so all of it can be stopped.
+fn own_group(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+}
+
+/// Stops a helper program and everything it started (yt-dlp starts itself again, and ffmpeg).
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    // SAFETY: a signal to the group that `own_group` made for this child, which was not waited for yet.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &child.id().to_string()]).creation_flags(0x08000000).output();
+    }
+    let _ = child.kill();
+}
+
+/// Lines of a helper program's output, read on a thread so that a pause is noticed right away.
+fn read_lines(output: impl Read + Send + 'static) -> Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(output);
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            match reader.read_until(b'\n', &mut raw) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    for part in String::from_utf8_lossy(&raw).split('\r') {
+                        let part = part.trim();
+                        if !part.is_empty() && tx.send(part.to_string()).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    rx
+}
+
+/// Everything a helper program writes to stderr; read on a thread so a full pipe never blocks it.
+fn read_all(output: Option<impl Read + Send + 'static>) -> Option<thread::JoinHandle<Vec<u8>>> {
+    output.map(|mut output| {
+        thread::spawn(move || {
+            let mut buffer = Vec::new();
+            let _ = output.read_to_end(&mut buffer);
+            buffer
+        })
+    })
 }
 
 fn ytdlp_download(job: &Job) -> Result<(), String> {
@@ -686,10 +762,9 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     job.ext_eta.store(u64::MAX, Ordering::Relaxed);
     job.set_phase("Starting\u{2026}");
     job.set_status(Status::Downloading);
-    let final_path = job.dest.join(&job.name);
-    if final_path.exists() {
-        return Err("destination already exists".into());
-    }
+    // Pausing keeps the parts in this folder; yt-dlp continues them.
+    let final_path = download::make_work_dir(job)?.join("video.mp4");
+    let speed_limit = download::SPEED_LIMIT.load(Ordering::Relaxed);
     let format = job
         .quality
         .map(|height| format!("bv*[height<={height}]+ba/b[height<={height}]"))
@@ -699,12 +774,12 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     // Logged copy of the command: header values and cookies are never written to the log.
     let mut logged: Vec<String> = vec![
         pimlog::quote(&ytdlp.display().to_string()),
-        "--no-playlist --newline --force-overwrites --merge-output-format mp4 -f".into(),
+        "--no-playlist --newline --merge-output-format mp4 -f".into(),
         pimlog::quote(&format),
         "--ffmpeg-location".into(),
         pimlog::quote(&ffmpeg.display().to_string()),
     ];
-    if let Some(path) = &cookie_file {
+    if let Some(TempFile(path)) = &cookie_file {
         logged.push(format!("--cookies {} (temp file, cookie values not logged)", pimlog::quote(&path.display().to_string())));
     }
     for (name, _) in job.headers.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("cookie")) {
@@ -720,14 +795,16 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     command.args([
         "--no-playlist",
         "--newline",
-        "--force-overwrites",
         "--merge-output-format",
         "mp4",
         "-f",
     ]);
     command.arg(&format);
     command.arg("--ffmpeg-location").arg(&ffmpeg);
-    if let Some(path) = &cookie_file {
+    if speed_limit > 0 {
+        command.arg("--limit-rate").arg(speed_limit.to_string());
+    }
+    if let Some(TempFile(path)) = &cookie_file {
         command.arg("--cookies").arg(path);
     }
     for (name, value) in &job.headers {
@@ -745,59 +822,16 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     command.env("PATH", ytdlp_update::child_path());
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let spawned = command.spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => {
-            if let Some(path) = &cookie_file {
-                let _ = fs::remove_file(path);
-            }
-            return Err(format!("yt-dlp could not be started: {e}"));
-        }
-    };
-    // stderr is drained on its own thread so a full pipe can never block yt-dlp.
-    let stderr_handle = child.stderr.take().map(|mut stderr| {
-        thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = stderr.read_to_end(&mut buffer);
-            buffer
-        })
-    });
-    let (line_tx, line_rx) = mpsc::channel::<String>();
-    if let Some(stdout) = child.stdout.take() {
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut raw = Vec::new();
-            loop {
-                raw.clear();
-                match reader.read_until(b'\n', &mut raw) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let text = String::from_utf8_lossy(&raw);
-                        for part in text.split('\r') {
-                            let part = part.trim();
-                            if !part.is_empty() && line_tx.send(part.to_string()).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    } else {
-        drop(line_tx);
-    }
+    own_group(&mut command);
+    let mut child = command.spawn().map_err(|e| format!("yt-dlp could not be started: {e}"))?;
+    let stderr_handle = read_all(child.stderr.take());
+    let line_rx = read_lines(child.stdout.take().ok_or("yt-dlp has no output")?);
     let mut progress = YtdlpProgress::default();
     let mut cancelled = false;
     loop {
         if job.cancel.load(Ordering::SeqCst) {
             cancelled = true;
-            let _ = child.kill();
+            kill_tree(&mut child);
             break;
         }
         match line_rx.recv_timeout(Duration::from_millis(200)) {
@@ -808,9 +842,7 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     }
     let status = child.wait();
     let stderr_bytes = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
-    if let Some(path) = &cookie_file {
-        let _ = fs::remove_file(path);
-    }
+    drop(cookie_file);
     job.ext_speed.store(0, Ordering::Relaxed);
     job.ext_eta.store(u64::MAX, Ordering::Relaxed);
     if cancelled {
@@ -846,7 +878,7 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     }
     pimlog::info(format!("yt-dlp exit code 0 for '{}'", job.name));
     // 0.2.2: the finished row shows the real file size (was "1 B").
-    let size = fs::metadata(&final_path).map(|m| m.len()).unwrap_or_else(|_| job.done.load(Ordering::Relaxed));
+    let size = download::finish(job, &final_path)?;
     job.total.store(size, Ordering::Relaxed);
     job.done.store(size, Ordering::Relaxed);
     job.set_status(Status::Done);
@@ -959,19 +991,24 @@ fn stream_download(job: &Job) -> Result<(), String> {
         return ytdlp_download(job);
     }
     let ffmpeg = find_ffmpeg().ok_or_else(|| concat!(exe!("ffmpeg"), " not found next to the app, in ", bin_dir!(), " or on PATH").to_string())?;
-    job.total.store(1, Ordering::Relaxed);
+    // The size of a stream is not known before the end.
+    job.total.store(0, Ordering::Relaxed);
     job.done.store(0, Ordering::Relaxed);
+    job.set_phase("");
     job.set_status(Status::Downloading);
-    let final_path = job.dest.join(&job.name);
-    if final_path.exists() {
-        return Err("destination already exists".into());
-    }
+    // A stream cannot be continued: every start is a new file.
+    download::remove_work_dir(job);
+    let part = download::make_work_dir(job)?.join("stream.part");
     let mut command = std::process::Command::new(ffmpeg);
     command.args([
         "-hide_banner",
         "-y",
+        "-nostdin",
+        "-nostats",
+        "-progress",
+        "pipe:1",
         "-loglevel",
-        "error",
+        "warning",
         "-protocol_whitelist",
         "file,http,https,tcp,tls,crypto",
     ]);
@@ -986,241 +1023,88 @@ fn stream_download(job: &Job) -> Result<(), String> {
         command.arg("-headers").arg(header_block);
     }
     command.arg("-i").arg(&job.url);
-    command.args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart"]);
-    command.arg(&final_path);
+    command.args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]);
+    command.arg(&part);
     command.stdin(std::process::Stdio::null());
-    command.stdout(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
+    own_group(&mut command);
     let secrets = pimlog::secrets_of(&job.headers);
     pimlog::info(format!(
-        "ffmpeg command: {} -hide_banner -y -loglevel error -protocol_whitelist file,http,https,tcp,tls,crypto{} -i {} -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart {}",
+        "ffmpeg command: {} -hide_banner -y -nostdin -nostats -progress pipe:1 -loglevel warning -protocol_whitelist file,http,https,tcp,tls,crypto{} -i {} -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart -f mp4 {}",
         pimlog::quote(&command.get_program().to_string_lossy()),
         if job.headers.is_empty() { String::new() } else { format!(" -headers \"<{}: values not logged>\"", pimlog::header_names(&job.headers)) },
         pimlog::quote(&pimlog::short_url(&job.url)),
-        pimlog::quote(&final_path.display().to_string())
+        pimlog::quote(&part.display().to_string())
     ));
-    let output = command.output().map_err(|e| format!("ffmpeg could not be started: {e}"))?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr);
+    let mut child = command.spawn().map_err(|e| format!("ffmpeg could not be started: {e}"))?;
+    let stderr = read_all(child.stderr.take());
+    let lines = read_lines(child.stdout.take().ok_or("ffmpeg has no output")?);
+    let mut cancelled = false;
+    loop {
+        if job.cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            kill_tree(&mut child);
+            break;
+        }
+        match lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => stream_progress(job, &line),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait();
+    let message = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    let message = String::from_utf8_lossy(&message);
+    job.set_phase("");
+    if cancelled {
+        pimlog::info(format!("ffmpeg stopped for '{}' (paused or removed)", job.name));
+        download::remove_work_dir(job);
+        job.done.store(0, Ordering::Relaxed);
+        job.set_status(Status::Paused);
+        return Ok(());
+    }
+    let status = status.map_err(|e| format!("ffmpeg could not be waited for: {e}"))?;
+    // ffmpeg reports success when it had to leave out a piece of the stream.
+    let incomplete = message.contains("Failed to open segment") || message.contains("failed too many times, skipping");
+    if !status.success() || incomplete {
+        download::remove_work_dir(job);
         pimlog::error(format!(
             "ffmpeg exit code {} for '{}'. stderr (last 4000 chars):\n{}",
-            output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
+            status.code().map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
             job.name,
             pimlog::scrub_with(&pimlog::tail(message.trim(), 4000), &secrets)
         ));
+        if status.success() {
+            return Err("a piece of the stream could not be downloaded, so the video would not be complete".into());
+        }
         let short: String = message.chars().rev().take(1200).collect::<String>().chars().rev().collect();
         return Err(format!("ffmpeg failed: {}", short.trim()));
     }
     pimlog::info(format!("ffmpeg exit code 0 for '{}'", job.name));
-    job.done.store(1, Ordering::Relaxed);
+    let size = download::finish(job, &part)?;
+    job.total.store(size, Ordering::Relaxed);
+    job.done.store(size, Ordering::Relaxed);
     job.set_status(Status::Done);
     Ok(())
 }
 
-fn download(job: &Job) -> Result<(), String> {
-    if job.stream {
-        return stream_download(job);
-    }
-    let client = client()?;
-    let probe = probe(&client, &job.url, &job.headers)?;
-    pimlog::info(format!(
-        "Probe '{}': size={} range-support={}",
-        job.name,
-        probe.len.map(|l| format!("{l} bytes")).unwrap_or_else(|| "unknown".into()),
-        probe.ranges
-    ));
-    job.resumable.store(if probe.ranges { 1 } else { 2 }, Ordering::Relaxed);
-    let final_path = job.dest.join(&job.name);
-    let part_dir = job.dest.join(format!(".{}.rdm", job.name));
-    fs::create_dir_all(&part_dir).map_err(|e| e.to_string())?;
-    if let Some(len) = probe.len {
-        job.total.store(len, Ordering::Relaxed);
-    }
-    if job.cancel.load(Ordering::SeqCst) {
-        job.set_status(Status::Paused);
-        return Ok(());
-    }
-    let total = job.total.load(Ordering::Relaxed);
-    let threads = if probe.ranges && total > 1_000_000 { job.connections } else { 1 };
-    if threads > 1 {
-        let ranges = split_ranges(total, threads);
-        let mut existing_total = 0u64;
-        for (index, _) in ranges.iter().enumerate() {
-            if let Ok(meta) = fs::metadata(part_dir.join(format!("part{index}"))) {
-                existing_total = existing_total.saturating_add(meta.len());
+/// One `key=value` line of `ffmpeg -progress`: written bytes and the length of the video so far.
+fn stream_progress(job: &Job, line: &str) {
+    match line.split_once('=') {
+        Some(("total_size", size)) => {
+            if let Ok(size) = size.trim().parse() {
+                job.done.store(size, Ordering::Relaxed);
             }
         }
-        job.done.store(existing_total, Ordering::Relaxed);
-        let segments: Vec<Segment> = ranges
-            .iter()
-            .enumerate()
-            .map(|(index, (start, end))| {
-                let have = fs::metadata(part_dir.join(format!("part{index}"))).map(|m| m.len()).unwrap_or(0);
-                Segment::new(*start, end - start, have.min(end - start))
-            })
-            .collect();
-        job.set_segments(segments.clone());
-        let mut handles = Vec::new();
-        for (index, (start, end)) in ranges.into_iter().enumerate() {
-            let seg = segments[index].clone();
-            let client = client.clone();
-            let url = job.url.clone();
-            let headers = job.headers.clone();
-            let part = part_dir.join(format!("part{index}"));
-            let done = job.done.clone();
-            let cancel = job.cancel.clone();
-            handles.push(thread::spawn(move || -> Result<(), String> {
-                let result = (|| -> Result<(), String> {
-                    let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-                    let size = end.saturating_sub(start);
-                    if existing >= size {
-                        return Ok(());
-                    }
-                    let from = start + existing;
-                    let response = with_headers(client.get(&url), &headers)
-                        .header(reqwest::header::RANGE, format!("bytes={from}-{}", end - 1))
-                        .send()
-                        .map_err(|e| e.to_string())?;
-                    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                        return Err(format!("server ignored range request (HTTP {})", response.status()));
-                    }
-                    seg.set(SEG_RECEIVING);
-                    let mut file = OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?;
-                    let mut response = response;
-                    let mut buffer = vec![0u8; CHUNK];
-                    loop {
-                        if cancel.load(Ordering::SeqCst) {
-                            return Ok(());
-                        }
-                        let count = response.read(&mut buffer).map_err(|e| e.to_string())?;
-                        if count == 0 {
-                            break;
-                        }
-                        file.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
-                        done.fetch_add(count as u64, Ordering::Relaxed);
-                        seg.done.fetch_add(count as u64, Ordering::Relaxed);
-                    }
-                    Ok(())
-                })();
-                seg.set(match (&result, cancel.load(Ordering::SeqCst)) {
-                    (Err(_), _) => SEG_FAILED,
-                    (Ok(()), true) => SEG_STOPPED,
-                    (Ok(()), false) => SEG_FINISHED,
-                });
-                result
-            }));
-        }
-        for handle in handles {
-            match handle.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(error),
-                Err(_) => return Err("download thread panicked".into()),
+        Some(("out_time", time)) => {
+            let time = time.trim().split('.').next().unwrap_or("").trim_start_matches("00:");
+            if time.starts_with(|c: char| c.is_ascii_digit()) {
+                job.set_phase(time);
             }
         }
-        if job.cancel.load(Ordering::SeqCst) {
-            job.set_status(Status::Paused);
-            return Ok(());
-        }
-        let temp = part_dir.join("complete");
-        let mut out = File::create(&temp).map_err(|e| e.to_string())?;
-        for index in 0..threads {
-            let part = part_dir.join(format!("part{index}"));
-            let mut input = File::open(&part).map_err(|e| e.to_string())?;
-            std::io::copy(&mut input, &mut out).map_err(|e| e.to_string())?;
-            let _ = fs::remove_file(part);
-        }
-        out.flush().map_err(|e| e.to_string())?;
-        drop(out);
-        if final_path.exists() {
-            let _ = fs::remove_file(&final_path);
-        }
-        fs::rename(&temp, &final_path).map_err(|e| e.to_string())?;
-        let _ = fs::remove_dir_all(&part_dir);
-        job.done.store(total, Ordering::Relaxed);
-        job.set_status(Status::Done);
-        return Ok(());
+        _ => {}
     }
-    // Single connection: resumable via a .part file.
-    let part = part_dir.join("single.part");
-    let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    job.done.store(existing, Ordering::Relaxed);
-    let seg = Segment::new(0, total, existing);
-    job.set_segments(vec![seg.clone()]);
-    let mut request = with_headers(client.get(&job.url), &job.headers);
-    if existing > 0 && probe.ranges {
-        request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
-    }
-    let mut response = request.send().map_err(|e| format!("request failed: {e}"))?;
-    let code = response.status();
-    if code.is_client_error() || code.is_server_error() {
-        pimlog::warn(format!("HTTP {code} for '{}' url={}", job.name, pimlog::short_url(&job.url)));
-        // Never save the server's error page as the downloaded file.
-        return Err(format!("HTTP {code}"));
-    } else {
-        pimlog::info(format!(
-            "HTTP {code} for '{}' (content-length {})",
-            job.name,
-            response.content_length().map(|l| l.to_string()).unwrap_or_else(|| "unknown".into())
-        ));
-    }
-    if existing > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return Err("server no longer supports resume".into());
-    }
-    if let Some(len) = response.content_length() {
-        if existing + len > job.total.load(Ordering::Relaxed) {
-            job.total.store(existing + len, Ordering::Relaxed);
-        }
-    }
-    let mut file = if existing > 0 {
-        OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?
-    } else {
-        File::create(&part).map_err(|e| e.to_string())?
-    };
-    seg.set(SEG_RECEIVING);
-    let mut buffer = vec![0u8; CHUNK];
-    loop {
-        if job.cancel.load(Ordering::SeqCst) {
-            seg.set(SEG_STOPPED);
-            job.set_status(Status::Paused);
-            return Ok(());
-        }
-        let count = response.read(&mut buffer).map_err(|e| e.to_string())?;
-        if count == 0 {
-            break;
-        }
-        file.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
-        job.done.fetch_add(count as u64, Ordering::Relaxed);
-        seg.done.fetch_add(count as u64, Ordering::Relaxed);
-    }
-    seg.set(SEG_FINISHED);
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
-    }
-    fs::rename(&part, &final_path).map_err(|e| e.to_string())?;
-    let _ = fs::remove_dir_all(&part_dir);
-    job.set_status(Status::Done);
-    Ok(())
-}
-
-fn split_ranges(total: u64, count: usize) -> Vec<(u64, u64)> {
-    let mut out = Vec::with_capacity(count);
-    let chunk = total / count as u64;
-    let mut start = 0;
-    for index in 0..count {
-        let end = if index + 1 == count { total } else { start + chunk };
-        if end > start {
-            out.push((start, end));
-        }
-        start = end;
-    }
-    out
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -1238,6 +1122,11 @@ struct Config {
     progress_window: Option<bool>,
     #[serde(default)]
     complete_window: Option<bool>,
+    /// 0.5.0: KB per second for all downloads, and connections per server; 0 = no limit.
+    #[serde(default)]
+    speed_limit: Option<u64>,
+    #[serde(default)]
+    host_limit: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1279,7 +1168,19 @@ struct App {
     settings_tab: SettingsTab,
     api_rx: Receiver<Incoming>,
     // Pro Internet Manager restyle: view state only
-    selected: Option<usize>,
+    /// 0.5.0: ids of the selected downloads, and the one a Shift-click range starts at.
+    selection: std::collections::HashSet<u64>,
+    anchor: Option<u64>,
+    search: String,
+    refresh: Option<refresh::Refresh>,
+    refresh_results: refresh::Results,
+    power: power::Power,
+    queue_saved: u64,
+    /// Limits as shown in Options (kept while they are switched off).
+    speed_limit: u64,
+    host_limit: u64,
+    /// Import links window: the text in it.
+    import: Option<String>,
     themed: Option<ThemeKind>,
     bg_tex: Option<egui::TextureHandle>,
     icon_tex: Option<egui::TextureHandle>,
@@ -1301,9 +1202,9 @@ struct App {
     changelog: update::SharedChangelog,
     update_state: update::Shared,
     update_url_text: String,
-    // 0.2.1: remove confirmation (index + name, validated before removing) and the
+    // 0.2.1: remove confirmation (ids of the downloads) and the
     // result of a patch update applied before this start (from last_update.json).
-    confirm_remove: Option<(usize, String)>,
+    confirm_remove: Vec<u64>,
     update_note: Option<(bool, String)>,
     /// 0.2.3: "A new update is available" prompt (after the startup check).
     update_prompt: bool,
@@ -1648,7 +1549,16 @@ impl App {
             settings_open: false,
             settings_tab: SettingsTab::General,
             api_rx,
-            selected: None,
+            selection: Default::default(),
+            anchor: None,
+            search: String::new(),
+            refresh: None,
+            refresh_results: Default::default(),
+            power: Default::default(),
+            queue_saved: 0,
+            speed_limit: config.speed_limit.unwrap_or(0),
+            host_limit: config.host_limit.unwrap_or(0),
+            import: None,
             themed: None,
             bg_tex: None,
             icon_tex: None,
@@ -1667,7 +1577,7 @@ impl App {
             changelog: Default::default(),
             update_state: update::new_shared(),
             update_url_text: update::DEFAULT_VERSION_URL.to_string(),
-            confirm_remove: None,
+            confirm_remove: Vec::new(),
             update_note: None,
             update_prompt: false,
             auto_check_pending: false,
@@ -1678,6 +1588,11 @@ impl App {
             complete_window: config.complete_window.unwrap_or(true),
             progress: progress_ui::Windows::default(),
         }
+    }
+
+    pub(crate) fn apply_limits(&self) {
+        download::SPEED_LIMIT.store(self.speed_limit * 1024, Ordering::Relaxed);
+        download::HOST_LIMIT.store(self.host_limit, Ordering::Relaxed);
     }
 
     fn save_config(&self) {
@@ -1692,6 +1607,8 @@ impl App {
             theme: Some(self.theme_kind),
             progress_window: Some(self.progress_window),
             complete_window: Some(self.complete_window),
+            speed_limit: Some(self.speed_limit),
+            host_limit: Some(self.host_limit),
         };
         if let Ok(path) = config_path() {
             if let Some(parent) = path.parent() {
@@ -1727,8 +1644,14 @@ impl App {
         if stream {
             name = Path::new(&name).with_extension("mp4").display().to_string();
         }
-        let target = unique_path(&self.folder, &name);
-        let name = target.file_name().and_then(|s| s.to_str()).unwrap_or("download").to_string();
+        let name = match download::reserve(&self.folder, &name) {
+            Ok(name) => name,
+            Err(error) => {
+                self.status = format!("The download folder cannot be used: {}", short_reason(&error.to_string()));
+                pimlog::error(format!("Add refused: no file can be made in {}: {error}", self.folder.display()));
+                return false;
+            }
+        };
         pimlog::info(format!(
             "Queued '{}' in {} (auto-start {})",
             name,
@@ -1775,9 +1698,8 @@ impl App {
         } else {
             self.status = "Scheduler window closed; downloads paused.".into();
             for job in &self.jobs {
-                job.cancel.store(true, Ordering::SeqCst);
                 if job.status() == Status::Downloading {
-                    job.set_status(Status::Paused);
+                    job.pause();
                 }
             }
         }
@@ -1797,13 +1719,35 @@ impl App {
         }
     }
 
-    fn remove(&mut self, index: usize) {
-        if let Some(job) = self.jobs.get(index) {
-            job.cancel.store(true, Ordering::SeqCst);
-            let part_dir = job.dest.join(format!(".{}.rdm", job.name));
-            let _ = fs::remove_dir_all(part_dir);
+    /// Removes downloads from the list, with their unfinished part files.
+    fn remove(&mut self, ids: &[u64]) {
+        for job in self.jobs.iter().filter(|j| ids.contains(&j.id)) {
+            job.stop();
+            pimlog::info(format!("Removed from the list: {}", job.name));
+            // After the last write of a connection that is still ending.
+            let job = job.clone();
+            thread::spawn(move || {
+                let _run = job.run.lock().unwrap_or_else(|e| e.into_inner());
+                download::discard(&job);
+            });
         }
-        self.jobs.remove(index);
+        self.jobs.retain(|j| !ids.contains(&j.id));
+    }
+
+    /// Resumes or retries several downloads: at most "maximum active downloads" at once, the
+    /// others wait in the queue.
+    fn resume_many(&mut self, ids: &[u64]) {
+        let active = self.jobs.iter().filter(|j| j.status() == Status::Downloading).count();
+        let mut slots = if self.auto_start { self.max_active.saturating_sub(active) } else { usize::MAX };
+        for job in self.jobs.iter().filter(|j| ids.contains(&j.id) && matches!(j.status(), Status::Paused | Status::Error | Status::Queued)) {
+            if slots > 0 {
+                slots -= 1;
+                start(job);
+            } else {
+                job.set_error(String::new());
+                job.set_status(Status::Queued);
+            }
+        }
     }
 
 
@@ -1830,7 +1774,7 @@ fn load_config() -> Config {
 }
 
 fn config_path() -> Result<PathBuf, ()> {
-    // 0.2.3: own copy in %APPDATA%\Pro Internet Downloader (the other download manager's
+    // 0.2.3: own copy in %APPDATA%\Pro Internet Manager (the other download manager's
     // RustDownloadManager\config.json is only read once, for the migration copy).
     Ok(paths::data_file("config.json"))
 }
@@ -1963,6 +1907,10 @@ fn main() -> eframe::Result {
         }
         app.update_note = last.map(|(ok, _, text)| (ok, text));
     }
+    if !demo {
+        app.apply_limits();
+        app.load_queue();
+    }
     app.close_selftest = demo && args.iter().any(|a| a == "--close-selftest");
     if demo {
         app.auto_start = false;
@@ -2009,11 +1957,29 @@ fn main() -> eframe::Result {
         if args.iter().any(|a| a == "--demo-updated") {
             app.updated_prompt = Some(update::APP_VERSION.to_string());
         }
+        // Preview (0.5.0): `--folder=<text>` and `--search=<text>` for screenshots.
+        if let Some(text) = args.iter().find_map(|a| a.strip_prefix("--folder=")) {
+            app.folder_text = text.to_string();
+            app.folder = PathBuf::from(text);
+        }
+        if let Some(text) = args.iter().find_map(|a| a.strip_prefix("--search=")) {
+            app.search = text.to_string();
+        }
+        app.progress.quiet = !args.iter().any(|a| a == "--demo-progress");
+        if args.iter().any(|a| a == "--demo-select") {
+            app.selection = app.jobs.iter().skip(3).take(4).map(|j| j.id).collect();
+        }
+        if args.iter().any(|a| a == "--demo-refresh") {
+            app.demo_refresh();
+        }
+        if args.iter().any(|a| a == "--demo-import") {
+            app.import = Some("https://example.org/files/part-1.zip\nhttps://example.org/files/part-2.zip\nhttps://example.org/files/part-3.zip\n".into());
+        }
         // Preview: `--test-connection` runs "Test connection" once (Options > Browser bridge / Updates).
         app.conn_test_autostart = args.iter().any(|a| a == "--test-connection");
         if args.iter().any(|a| a == "--empty") {
             app.jobs.clear();
-            app.selected = None;
+            app.selection.clear();
             app.status.clear();
         }
         // Preview: `--demo-ytdlp=<url>` adds one real yt-dlp download into %TEMP%\pim-demo-ytdlp
@@ -2025,7 +1991,7 @@ fn main() -> eframe::Result {
             let job = Job::new(url.to_string(), dest, name, app.connections, Vec::new(), true, true, Some(1080));
             start(&job);
             app.jobs.insert(0, job);
-            app.selected = None;
+            app.selection.clear();
         }
     } else {
         // Restyle-only presets are kept in pim_restyle.json (config.json says "DarkLime" for them).
@@ -2033,6 +1999,12 @@ fn main() -> eframe::Result {
             if let Some(kind) = theme::load_own_theme() {
                 app.theme_kind = kind;
             }
+        }
+        // 0.5.0: `--after-queue=sleep|shutdown`, the same as Downloads > When the queue finishes.
+        match args.iter().find_map(|a| a.strip_prefix("--after-queue=")) {
+            Some("sleep") => app.set_after_queue(power::After::Sleep),
+            Some("shutdown") => app.set_after_queue(power::After::ShutDown),
+            _ => {}
         }
         if let Some(url) = args.iter().find(|a| !a.starts_with("--")).cloned() {
             app.url = url;
@@ -2054,7 +2026,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Rust Download Manager",
+        "Pro Internet Manager",
         options,
         Box::new(|cc| {
             use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};

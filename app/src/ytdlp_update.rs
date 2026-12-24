@@ -1,7 +1,7 @@
 //! 0.2.2: keeps yt-dlp.exe up to date without user action.
 //!
 //! - At start (not in --demo) a background thread checks at most once per 24 hours
-//!   (`%APPDATA%\Pro Internet Downloader\ytdlp_update.json`), only when no download is running.
+//!   (`%APPDATA%\Pro Internet Manager\ytdlp_update.json`), only when no download is running.
 //! - The update uses yt-dlp's own `-U` (official GitHub release, signature checked by yt-dlp).
 //! - Before updating, yt-dlp.exe is copied to `yt-dlp.exe.pimbak`; when `-U` fails or the
 //!   updated exe does not answer `--version`, the backup is restored.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux release: linux/dist/ProInternetManager-<version>-linux-x86_64.tar.gz
-# and the small -patch.zip for the built-in updater.
+# and the small -update.zip for the built-in updater.
 # Needs: Rust (stable), python3, curl, unzip, xz, ImageMagick (convert or magick).
 # Set PIM_NO_TOOLS=1 to leave yt-dlp, ffmpeg and deno out (they are then taken from PATH).
 set -euo pipefail
@@ -35,23 +35,21 @@ if [ "${PIM_NO_TOOLS:-0}" != "1" ]; then
 fi
 
 (cd "$DIST" && tar --owner=0 --group=0 -czf "$NAME.tar.gz" "$NAME")
-# Small patch for the built-in updater: only the app itself.
-# Do not attach it to a release in which ffmpeg, deno, yt-dlp or the extension must change too.
-PATCH="$NAME-patch.zip"
-python3 -I - "$OUT/pro-internet-manager" "$VERSION" "$DIST/$PATCH" <<'PY'
-import hashlib, json, sys, zipfile
-exe, version, out = sys.argv[1:]
-data = open(exe, "rb").read()
+# Small update for the built-in updater: the app and the browser extension.
+# Do not attach it to a release in which ffmpeg, deno or yt-dlp must change too.
+PATCH="$NAME-update.zip"
+python3 -I - "$OUT" "$VERSION" "$DIST/$PATCH" <<'PY'
+import hashlib, json, os, sys, zipfile
+folder, version, out = sys.argv[1:]
+paths = ["pro-internet-manager"] + [f"chromium-extension/{n}" for n in sorted(os.listdir(f"{folder}/chromium-extension")) if os.path.isfile(f"{folder}/chromium-extension/{n}")]
+data = {p: open(f"{folder}/{p}", "rb").read() for p in paths}
 manifest = {"product": "Pro Internet Manager", "version": version, "from": "", "files": [
-    {"path": "pro-internet-manager", "role": "main", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}]}
+    {"path": p, "role": "main" if p == paths[0] else "file", "size": len(data[p]), "sha256": hashlib.sha256(data[p]).hexdigest()} for p in paths]}
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     z.writestr("pim-patch.json", json.dumps(manifest, indent=2))
-    z.writestr("pro-internet-manager", data)
+    for p in paths:
+        z.writestr(p, data[p])
 PY
 
-sha() { sha256sum "$1" | cut -d' ' -f1; }
 echo "Built $DIST/$NAME.tar.gz and $PATCH"
-echo
-echo "Attach both files to a GitHub release with tag v$VERSION-linux; publishing it offers the update."
-echo "linux/version.txt (only read by versions before the GitHub check; change it after publishing):"
-printf 'version=%s\nfile=%s.tar.gz\ntype=full\nsize=%s\nsha256=%s\n' "$VERSION" "$NAME" "$(stat -c %s "$DIST/$NAME.tar.gz")" "$(sha "$DIST/$NAME.tar.gz")"
+echo "Attach both files to the GitHub release with tag v$VERSION; publishing it offers the update."

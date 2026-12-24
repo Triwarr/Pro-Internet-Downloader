@@ -1,8 +1,6 @@
 //! Pro Internet Manager: close-to-tray behaviour, exit confirmation and the Help > Updates window.
 //! Kept separate from ui.rs so the existing layout code stays untouched.
 
-use std::sync::atomic::Ordering;
-
 use egui::{Color32, RichText, Stroke};
 
 use super::*;
@@ -137,7 +135,7 @@ impl App {
         }
     }
 
-    fn modal_frame() -> egui::Frame {
+    pub(crate) fn modal_frame() -> egui::Frame {
         egui::Frame::new()
             .fill(CARD())
             .stroke(Stroke::new(1.0, alpha(ACCENT(), 110)))
@@ -204,13 +202,14 @@ impl App {
 
     /// 0.2.1: "Remove" asks first (row button, toolbar and Delete key all come here).
     pub(crate) fn remove_dialog(&mut self, ctx: &egui::Context) {
-        let Some((index, name)) = self.confirm_remove.clone() else { return };
-        if self.jobs.get(index).map(|j| j.name.as_str()) != Some(name.as_str()) {
-            self.confirm_remove = None;
-            return;
-        }
-        let unfinished = self.jobs.get(index).is_some_and(|j| j.status() != Status::Done);
-        egui::Window::new(RichText::new("Remove download?").family(semibold()).size(15.0).color(TEXT()))
+        self.confirm_remove.retain(|id| self.jobs.iter().any(|j| j.id == *id));
+        let ids = self.confirm_remove.clone();
+        let chosen: Vec<&Job> = self.jobs.iter().filter(|j| ids.contains(&j.id)).collect();
+        let Some(first) = chosen.first() else { return };
+        let count = chosen.len();
+        let question = if count == 1 { format!("Remove \"{}\" from the list?", first.name) } else { format!("Remove these {count} downloads from the list?") };
+        let unfinished = chosen.iter().filter(|j| j.status() != Status::Done).count();
+        egui::Window::new(RichText::new(if count == 1 { "Remove download?" } else { "Remove downloads?" }).family(semibold()).size(15.0).color(TEXT()))
             .collapsible(false)
             .resizable(false)
             .pivot(egui::Align2::CENTER_CENTER)
@@ -218,12 +217,12 @@ impl App {
             .frame(Self::modal_frame())
             .show(ctx, |ui| {
                 ui.set_max_width(460.0);
-                ui.label(RichText::new(format!("Remove \"{name}\" from the list?")).color(TEXT()));
+                ui.label(RichText::new(question).color(TEXT()));
                 ui.label(
-                    RichText::new(if unfinished {
-                        "The download stops and its unfinished part files are deleted. Files that are already complete stay on disk."
+                    RichText::new(if unfinished > 0 {
+                        "Unfinished downloads stop and their part files are deleted. Files that are already complete stay on disk."
                     } else {
-                        "The file itself stays on disk; only the entry is removed from the list."
+                        "The files stay on disk; they are only removed from the list."
                     })
                     .size(11.5)
                     .color(DIM()),
@@ -231,17 +230,11 @@ impl App {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if action_button(ui, "Remove", true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        crate::pimlog::info(format!("Removed from the list: {name}"));
-                        self.confirm_remove = None;
-                        self.remove(index);
-                        self.selected = match self.selected {
-                            Some(s) if s == index => None,
-                            Some(s) if s > index => Some(s - 1),
-                            other => other,
-                        };
+                        self.confirm_remove.clear();
+                        self.remove(&ids);
                     }
                     if action_button(ui, "Cancel", false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        self.confirm_remove = None;
+                        self.confirm_remove.clear();
                     }
                 });
             });
@@ -263,8 +256,7 @@ impl App {
     fn stop_all_for_exit(&self) {
         for job in &self.jobs {
             if matches!(job.status(), Status::Downloading) {
-                job.cancel.store(true, Ordering::SeqCst);
-                job.set_status(Status::Paused);
+                job.pause();
             }
         }
     }
@@ -509,7 +501,7 @@ impl App {
             Phase::Downloaded { info, path } => {
                 ui.label(RichText::new(format!("Update {} downloaded", info.version)).family(semibold()).color(OK()));
                 ui.label(RichText::new(path.display().to_string()).size(11.5).color(DIM()));
-                ui.label(RichText::new(if info.sha256.is_some() { "Size and sha256 checksum verified." } else { "Size verified (no sha256 in the version file)." }).size(11.5).color(DIM()));
+                ui.label(RichText::new("Signature, size and SHA-256 checksum verified.").size(11.5).color(DIM()));
                 ui.add_space(6.0);
                 if info.is_patch() {
                     let dir = update::install_dir().unwrap_or_default();

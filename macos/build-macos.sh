@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the macOS release for the processor of this Mac (Apple silicon or Intel):
 #   macos/dist/ProInternetManager-<version>-macos-<cpu>.dmg         the app, to drag to Applications
-#   macos/dist/ProInternetManager-<version>-macos-<cpu>-patch.zip   small patch for the built-in updater
+#   macos/dist/ProInternetManager-<version>-macos-<cpu>-update.zip  small update for the built-in updater
 # Needs: Xcode command line tools, Rust (stable), python3.
 # The tools have fixed versions: a patch only fits when they did not change. After changing one,
 # publish without patches (patch=no in installer/release-request.txt).
@@ -42,7 +42,7 @@ sed "s/{VERSION}/$VERSION/g" "$HERE/Info.plist" > "$APP/Contents/Info.plist"; pl
 cp "$ROOT/app/assets/ProInternetManager.icns" "$ROOT/LICENSE" "$HERE/NOTICE.txt" "$APP/Contents/Resources/"
 cp -R "$ROOT/extensions/chromium" "$APP/Contents/Resources/chromium-extension"
 "$HERE/sign.sh" "$APP"
-python3 "$HERE/make-patch.py" "$APP" "$VERSION" "$DIST/$NAME-patch.zip"
+python3 "$HERE/make-patch.py" "$APP" "$VERSION" "$DIST/$NAME-update.zip"
 
 ln -s /Applications "$STAGE/Applications"
 cp "$HERE/README.txt" "$STAGE/Read me first.txt"

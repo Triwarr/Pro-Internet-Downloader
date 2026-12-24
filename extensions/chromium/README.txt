@@ -14,5 +14,7 @@ Differences in Chromium:
 - "Take over browser downloads" cancels the download right after it starts; it can briefly
   appear in the download bubble. No tab id for downloads, so the referrer is sent as Referer.
 - Cookies come from the default cookie store (no container / cookieStoreId support).
+- "Refresh download address" in the app: while the app waits for a new link, the next browser
+  download goes to the app by itself (app 0.5.0 or newer).
 - Unpacked extensions show a "developer mode" notice at browser start; a permanent install
   needs the Chrome Web Store / Edge Add-ons.

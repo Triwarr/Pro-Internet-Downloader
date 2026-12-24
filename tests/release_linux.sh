@@ -5,7 +5,7 @@ set -euo pipefail
 PKG="$(cd "$1" && pwd)"; TESTS="$(cd "$(dirname "$0")" && pwd)"
 export HOME="$(mktemp -d)"; unset XDG_CONFIG_HOME XDG_DATA_HOME
 DIR="$HOME/.local/opt/pro-internet-manager"; EXE="$DIR/pro-internet-manager"
-LOG="$HOME/.config/Pro Internet Downloader/logs/pim.log"
+LOG="$HOME/.config/Pro Internet Manager/logs/pim.log"
 sum() { sha256sum < "$1" | cut -c1-64; }
 fail() { echo "FAILED: $1"; tail -25 "$LOG" || true; exit 1; }
 bash "$PKG/install.sh"
@@ -19,12 +19,13 @@ kill $APP; wait $APP || true; echo "OK: the app starts"
 
 OUT="$("$EXE" --check-update-selftest)"; echo "$OUT" | grep RESULT
 echo "$OUT" | grep -Eq 'RESULT: (up to date|update available|check failed: .*HTTP (403|429))' || fail "update check on GitHub"
-for mode in bad good; do
+KEY="$(python3 "$TESTS/fake_releases.py" --key)"
+for mode in bad forged unsigned good; do
   python3 "$TESTS/fake_releases.py" "$PKG/pro-internet-manager" pro-internet-manager 8766 $mode > "$HOME/want" & FAKE=$!
   sleep 5
-  "$EXE" --check-update-selftest=http://127.0.0.1:8766/releases --apply | grep -E 'DOWNLOAD|APPLY'
+  "$EXE" --check-update-selftest=http://127.0.0.1:8766/releases "--test-update-key=$KEY" --apply | grep -E 'DOWNLOAD|APPLY'
   sleep 6; kill $FAKE
-  if [ $mode = bad ]; then [ "$(sum "$EXE")" = "$OLD" ] || fail "a wrong checksum was not refused"; echo "OK: wrong checksum refused"
+  if [ $mode != good ]; then [ "$(sum "$EXE")" = "$OLD" ] || fail "an update was not refused: $mode"; echo "OK: $mode update refused"
   else [ "$(sum "$EXE")" = "$(cat "$HOME/want")" ] || fail "the update was not installed"
     [ -x "$EXE" ] || fail "the updated app is not executable"
     grep -q 'Updater: restarted' "$LOG" || fail "the app was not restarted"; echo "OK: updated and restarted"; fi

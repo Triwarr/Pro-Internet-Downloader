@@ -1,5 +1,5 @@
 //! Pro Internet Manager: small std-only file logger.
-//! Writes to %APPDATA%\Pro Internet Downloader\logs\pim.log (0.2.3; before: RustDownloadManager), rotates to pim.log.1 above 2 MB.
+//! Writes to %APPDATA%\Pro Internet Manager\logs\pim.log (0.2.3; before: RustDownloadManager), rotates to pim.log.1 above 2 MB.
 //! Never log cookie / Authorization values: use `scrub`, `scrub_with` and `header_names`.
 
 use std::fs::{self, OpenOptions};

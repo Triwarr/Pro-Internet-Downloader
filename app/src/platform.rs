@@ -80,6 +80,41 @@ pub fn open_text_file(path: &Path) -> bool {
     }
 }
 
+/// 0.5.0: shut down or sleep. Returns when the system has accepted (or refused) the request.
+/// `PIM_POWER_DRYRUN=1` (tests) only writes the action to the log.
+pub fn power(shut_down: bool) -> Result<(), String> {
+    if std::env::var_os("PIM_POWER_DRYRUN").is_some() {
+        crate::pimlog::info(format!("Power (test, not done): {}", if shut_down { "shut down" } else { "sleep" }));
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if !shut_down {
+        // SAFETY: plain call without pointers.
+        let ok = unsafe { windows_sys::Win32::System::Power::SetSuspendState(false, false, false) };
+        return if ok { Ok(()) } else { Err(std::io::Error::last_os_error().to_string()) };
+    }
+    #[cfg(windows)]
+    let (program, args): (&str, &[&str]) = ("shutdown.exe", &["/s", "/t", "0"]);
+    #[cfg(target_os = "macos")]
+    let (program, args): (&str, &[&str]) =
+        if shut_down { ("/usr/bin/osascript", &["-e", "tell application \"System Events\" to shut down"]) } else { ("/usr/bin/pmset", &["sleepnow"]) };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let (program, args): (&str, &[&str]) = ("systemctl", if shut_down { &["poweroff"] } else { &["suspend"] });
+    let mut command = Command::new(program);
+    command.args(args).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command.output().map_err(|e| format!("{program}: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&output.stderr);
+    Err(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("the system refused it").to_string())
+}
+
 /// Text on the system clipboard, if any.
 #[cfg(windows)]
 pub fn read_clipboard_text() -> Option<String> {

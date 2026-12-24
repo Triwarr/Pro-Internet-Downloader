@@ -256,10 +256,22 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+// 0.3.5: while the app waits for a new link of an expired download ("Refresh download address"),
+// the next browser download goes to the app, also when takeover is off.
+async function appWaitsForLink() {
+  try {
+    const settings = await getSettings();
+    const response = await fetch("http://127.0.0.1:" + settings.apiPort + "/ping", { cache: "no-store" });
+    return response.ok && (await response.json()).refresh === true;
+  } catch (_) {
+    return false;
+  }
+}
+
 browser.downloads.onCreated.addListener(async (item) => {
   try {
     const settings = await getSettings();
-    if (!settings.takeover) return;
+    if (!settings.takeover && !(await appWaitsForLink())) return;
     if (item.byExtensionId) return;
     const tab = item.tabId >= 0 ? await browser.tabs.get(item.tabId) : null;
     await send(item.url, tab);

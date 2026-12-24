@@ -31,6 +31,8 @@ pub(crate) struct Windows {
     last: HashMap<u64, Status>,
     /// When a full pass was last asked for while the main window is hidden (see `progress_wake`).
     pub(crate) wake_sent: Option<Instant>,
+    /// Preview mode: do not open windows by themselves.
+    pub(crate) quiet: bool,
 }
 
 struct WinState {
@@ -40,11 +42,13 @@ struct WinState {
     /// Content height measured in the previous frame.
     measured: f32,
     opened: Instant,
+    /// 0.5.0: the checksum section is open.
+    verify: bool,
 }
 
 impl WinState {
     fn new() -> Self {
-        Self { details: true, height: None, measured: 0.0, opened: Instant::now() }
+        Self { details: true, height: None, measured: 0.0, opened: Instant::now(), verify: false }
     }
 }
 
@@ -53,6 +57,7 @@ enum Action {
     Resume,
     Cancel,
     Retry,
+    Refresh,
     Close,
     OpenFile,
     OpenFolder,
@@ -63,6 +68,11 @@ impl Windows {
     /// Opens the window of a download (also used by "Show progress window" in the list).
     pub(crate) fn show(&mut self, id: u64) {
         self.open.entry(id).or_insert_with(WinState::new);
+    }
+
+    /// Opens the window of a finished download with its checksum.
+    pub(crate) fn show_verify(&mut self, id: u64) {
+        self.open.entry(id).or_insert_with(WinState::new).verify = true;
     }
 }
 
@@ -91,8 +101,12 @@ impl App {
         for job in &self.jobs {
             let status = job.status();
             let before = self.progress.last.insert(job.id, status);
-            if self.progress_window && status == Status::Downloading && before != Some(Status::Downloading) {
+            if self.progress_window && !self.progress.quiet && status == Status::Downloading && before != Some(Status::Downloading) {
                 self.progress.show(job.id);
+            }
+            // A checksum was filled in during the download: compare it now, always visibly.
+            if status == Status::Done && before.is_some_and(|b| b != Status::Done) && matches!(crate::verify::parse_expected(&job.expected()), crate::verify::Expected::Hash(_)) {
+                self.progress.show_verify(job.id);
             }
             alive.push(job.id);
         }
@@ -104,7 +118,7 @@ impl App {
         for id in ids {
             let Some(job) = self.jobs.iter().find(|j| j.id == id).cloned() else { continue };
             let status = job.status();
-            if status == Status::Done && !self.complete_window {
+            if status == Status::Done && !self.complete_window && !self.progress.open.get(&id).is_some_and(|s| s.verify) {
                 actions.push((id, Action::Close));
                 continue;
             }
@@ -137,9 +151,8 @@ impl App {
                 ctx.request_repaint();
                 continue;
             }
-            let details = &mut state.details;
-            let measured = &mut state.measured;
-            let opened = state.opened;
+            let WinState { details, verify, measured, opened, .. } = &mut *state;
+            let opened = *opened;
             ctx.show_viewport_immediate(viewport, builder, |ui, class| {
                 let vctx = ui.ctx().clone();
                 if class != egui::ViewportClass::EmbeddedWindow {
@@ -158,7 +171,7 @@ impl App {
                     .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(14)))
                     .show(ui, |ui| {
                         let top = ui.cursor().top();
-                        if let Some(action) = window_ui(ui, &job, details, opened) {
+                        if let Some(action) = window_ui(ui, &job, details, verify, opened) {
                             actions.push((id, action));
                         }
                         // Content height = where the next widget would go (not the panel's full height).
@@ -172,8 +185,7 @@ impl App {
             match action {
                 Action::Pause => {
                     crate::pimlog::info(format!("Progress window: pause '{}'", job.name));
-                    job.cancel.store(true, Ordering::SeqCst);
-                    job.set_status(Status::Paused);
+                    job.pause();
                 }
                 Action::Resume => {
                     crate::pimlog::info(format!("Progress window: resume '{}'", job.name));
@@ -181,13 +193,16 @@ impl App {
                 }
                 Action::Cancel => {
                     crate::pimlog::info(format!("Progress window: cancel '{}' (kept as paused)", job.name));
-                    job.cancel.store(true, Ordering::SeqCst);
-                    job.set_status(Status::Paused);
+                    job.pause();
                     self.progress.open.remove(&id);
                 }
                 Action::Retry => {
                     crate::pimlog::info(format!("Progress window: retry '{}'", job.name));
                     start(&job);
+                }
+                Action::Refresh => {
+                    self.progress.open.remove(&id);
+                    self.begin_refresh(id);
                 }
                 Action::Close => {
                     self.progress.open.remove(&id);
@@ -264,7 +279,7 @@ fn value(text: impl Into<String>) -> RichText {
     RichText::new(text.into()).size(12.5).color(TEXT())
 }
 
-fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) -> Option<Action> {
+fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool, opened: Instant) -> Option<Action> {
     let mut action = None;
     let status = job.status();
     let total = job.total.load(Ordering::Relaxed);
@@ -317,6 +332,11 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) 
                     // 0.4.0: a long reason wraps, it used to push the buttons out of the window.
                     ui.add(egui::Label::new(RichText::new(reason).size(12.5).color(ERR())).wrap());
                 });
+                if job.link_expired() {
+                    ui.add_space(2.0);
+                    let text = if done > 0 { "The link has probably expired. With a new link the download continues where it stopped." } else { "The link has probably expired. Get a new one from the page it came from." };
+                    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(TEXT())).wrap());
+                }
             }
             _ => {
                 info_row(ui, "File size", value(if total > 0 { human(total) } else { "Unknown".into() }));
@@ -359,6 +379,9 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) 
                 if action_button(ui, "Open folder", false).clicked() {
                     action = Some(Action::OpenFolder);
                 }
+                if action_button(ui, "Checksum", false).on_hover_text("Calculate the SHA-256 and compare it with the one on the website").clicked() {
+                    *verify = !*verify;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if action_button(ui, "Close", false).clicked() {
                         action = Some(Action::Close);
@@ -366,7 +389,11 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) 
                 });
             }
             Status::Error => {
-                if action_button(ui, "Retry", true).clicked() {
+                let expired = job.link_expired();
+                if expired && action_button(ui, "Refresh address", true).on_hover_text("Get a new link from the browser and continue").clicked() {
+                    action = Some(Action::Refresh);
+                }
+                if action_button(ui, "Retry", !expired).clicked() {
                     action = Some(Action::Retry);
                 }
                 if action_button(ui, "Open log", false).clicked() {
@@ -385,6 +412,9 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) 
                         *details = !*details;
                     }
                 }
+                if action_button(ui, "Checksum", false).on_hover_text("Paste the SHA-256 from the website; it is compared when the download is finished").clicked() {
+                    *verify = !*verify;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if action_button(ui, "Cancel", false).on_hover_text("Stop this download (it stays in the list and can be resumed) and close this window").clicked() {
                         action = Some(Action::Cancel);
@@ -397,6 +427,11 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, opened: Instant) 
             }
         }
     });
+
+    if *verify {
+        ui.add_space(10.0);
+        crate::verify::section(ui, job);
+    }
 
     // Details: connections
     if *details && !segments.is_empty() && matches!(status, Status::Downloading | Status::Paused | Status::Queued) {

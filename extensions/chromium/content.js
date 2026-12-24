@@ -7,6 +7,10 @@
 // Detection and the messages to background.js (send / getMedia) are unchanged.
 
 (() => {
+  // 0.3.5: only a real click of the user counts. A page can make its own events, but those are
+  // never "trusted"; the shadow root is closed, so a page cannot reach the buttons either.
+  const byUser = handler => event => { if (event.isTrusted) handler(event); };
+
   if (window.top !== window) return;
 
   const HOST_ID = "rdm-floating-host";
@@ -305,7 +309,7 @@
     host.style.top = "76px";
     host.style.right = "18px";
     host.style.zIndex = "2147483647";
-    shadow = host.attachShadow({ mode: "open" });
+    shadow = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = CSS;
     panel = document.createElement("div");
@@ -328,16 +332,16 @@
     applyThemeVars();
     loadTheme();
 
-    panel.querySelector(".globe").addEventListener("click", () => {
+    panel.querySelector(".globe").addEventListener("click", byUser(() => {
       if (moved) return;
       expanded = !expanded;
       panel.classList.toggle("open", expanded);
       if (expanded) { loadTheme(); refreshSources(); }
-    });
-    panel.querySelector(".x").addEventListener("click", () => {
+    }));
+    panel.querySelector(".x").addEventListener("click", byUser(() => {
       hidden = true;
       host.remove();
-    });
+    }));
 
     const pill = panel.querySelector(".pill");
     pill.addEventListener("mousedown", event => {
@@ -395,7 +399,7 @@
     row.appendChild(n); row.appendChild(b); row.appendChild(t);
     row.title = main + (sub ? "\n" + sub : "");
     row.disabled = busy;
-    row.addEventListener("click", onClick);
+    row.addEventListener("click", byUser(onClick));
     return row;
   }
 

@@ -128,7 +128,7 @@ impl App {
                                     ui.label(
                                         RichText::new(format!(
                                             "{}  -  why a download failed (yt-dlp / ffmpeg output, HTTP codes). Cookie and token values are never written.",
-                                            crate::pimlog::log_path().display()
+                                            if crate::autostart::is_demo() { PathBuf::from(r"C:\Users\You\AppData\Roaming\Pro Internet Manager\logs\pim.log") } else { crate::pimlog::log_path() }.display()
                                         ))
                                         .size(11.5)
                                         .color(DIM()),
@@ -161,6 +161,8 @@ impl App {
                                         RichText::new("Servers without Range support always use one connection. Paused part files are reused when a download resumes.")
                                             .color(DIM()),
                                     );
+                                    ui.add_space(12.0);
+                                    self.limit_options(ui);
                                 }
                                 SettingsTab::Scheduler => {
                                     section_header(ui, "Scheduler", "A daily time window for the queue.");
@@ -208,14 +210,13 @@ impl App {
                                             }
                                         }
                                         if action_button(ui, "Stop active now", false).clicked() {
-                                            for job in &self.jobs {
-                                                job.cancel.store(true, Ordering::SeqCst);
-                                                if job.status() == Status::Downloading {
-                                                    job.set_status(Status::Paused);
-                                                }
-                                            }
+                                            self.stop_all();
                                         }
                                     });
+                                    ui.add_space(12.0);
+                                    field_label(ui, "When the queue finishes");
+                                    ui.horizontal(|ui| self.after_queue_choices(ui));
+                                    ui.label(RichText::new("Used once, after a countdown of 30 seconds that you can cancel. Not saved: it is \"Do nothing\" again after a restart.").size(11.5).color(DIM()));
                                 }
                                 SettingsTab::Streams => {
                                     section_header(ui, "HLS / DASH / YouTube", "Streams are handled by ffmpeg, YouTube links by yt-dlp.");
@@ -392,7 +393,12 @@ impl App {
         self.themed = Some(self.theme_kind);
     }
 
+    /// Matches the category and every word in the search box (name, address or status).
     fn visible(&self, job: &Job) -> bool {
+        self.in_category(job) && matches_search(&self.search, &job.name, &job.url, job.status().label())
+    }
+
+    fn in_category(&self, job: &Job) -> bool {
         match self.filter {
             Filter::All => true,
             Filter::Active => matches!(job.status(), Status::Downloading | Status::Queued | Status::Paused),
@@ -412,32 +418,21 @@ impl App {
 
     fn stop_all(&self) {
         for job in &self.jobs {
-            job.cancel.store(true, Ordering::SeqCst);
             if job.status() == Status::Downloading {
-                job.set_status(Status::Paused);
+                job.pause();
             }
         }
     }
 
     fn clear_finished(&mut self) {
         self.jobs.retain(|job| job.status() != Status::Done);
-        self.selected = None;
     }
 
     /// Removes every download that ended with an error from the list, including its leftover
     /// partial data (`.<name>.rdm`). Files that were already complete are never touched.
     fn clear_failed(&mut self) {
-        let mut removed = 0usize;
-        for job in self.jobs.iter().filter(|job| job.status() == Status::Error) {
-            job.cancel.store(true, Ordering::SeqCst);
-            let _ = std::fs::remove_dir_all(job.dest.join(format!(".{}.rdm", job.name)));
-            removed += 1;
-        }
-        self.jobs.retain(|job| job.status() != Status::Error);
-        self.selected = None;
-        if removed > 0 {
-            crate::pimlog::info(format!("Cleared {removed} failed download(s) from the list."));
-        }
+        let failed: Vec<u64> = self.jobs.iter().filter(|job| job.status() == Status::Error).map(|job| job.id).collect();
+        self.remove(&failed);
     }
 
     /// Downloads > "Clear finished and failed": both of the above in one click.
@@ -456,6 +451,11 @@ impl App {
                 ui.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
                 ui.menu_button(RichText::new("File").color(TEXT()), |ui| {
                     if ui.button("Add URL").clicked() {
+                        ui.memory_mut(|m| m.request_focus(egui::Id::unique("pim_url")));
+                        ui.close();
+                    }
+                    if ui.button("Import links\u{2026}").clicked() {
+                        self.import = Some(String::new());
                         ui.close();
                     }
                     if ui.button("Options").clicked() {
@@ -492,6 +492,12 @@ impl App {
                         self.clear_finished_and_failed();
                         ui.close();
                     }
+                    ui.separator();
+                    ui.menu_button("When the queue finishes", |ui| {
+                        if self.after_queue_choices(ui) {
+                            ui.close();
+                        }
+                    });
                 });
                 ui.menu_button(RichText::new("View").color(TEXT()), |ui| {
                     if ui.button("Options").clicked() {
@@ -526,7 +532,7 @@ impl App {
         });
     }
 
-    fn header(&mut self, root: &mut egui::Ui, actions: &mut Vec<(usize, &'static str)>) {
+    fn header(&mut self, root: &mut egui::Ui, actions: &mut Vec<(u64, &'static str)>) {
         // 0.2.1: compacter header (34 px logo, smaller title and subtitle, smaller toolbar).
         let frame = egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 16, right: 16, top: 8, bottom: 0 });
         egui::Panel::top("head").show_separator_line(false).frame(frame).show(root, |ui| {
@@ -562,9 +568,9 @@ impl App {
             });
             ui.add_space(6.0);
             // toolbar: one rounded bar with large icon tiles
-            let sel = self.selected.and_then(|i| self.jobs.get(i).map(|j| (i, j.status())));
-            let can_resume = sel.is_some_and(|(_, s)| matches!(s, Status::Paused | Status::Error | Status::Queued));
-            let can_pause = sel.is_some_and(|(_, s)| s == Status::Downloading);
+            let selected: Vec<(u64, Status)> = self.jobs.iter().filter(|j| self.selection.contains(&j.id)).map(|j| (j.id, j.status())).collect();
+            let can_resume = selected.iter().any(|(_, s)| matches!(s, Status::Paused | Status::Error | Status::Queued));
+            let can_pause = selected.iter().any(|(_, s)| *s == Status::Downloading);
             egui::Frame::new()
                 .fill(alpha(CARD(), 230))
                 .stroke(Stroke::new(1.0, CARD_BORDER()))
@@ -584,20 +590,14 @@ impl App {
                                 }
                             }
                             tool_divider(ui);
-                            if tool_tile(ui, Icon::Resume, "Resume", can_resume, false, "Start or resume the selected download") {
-                                if let Some((i, _)) = sel {
-                                    actions.push((i, "start"));
-                                }
+                            if tool_tile(ui, Icon::Resume, "Resume", can_resume, false, "Start, resume or retry the selected downloads") {
+                                actions.push((0, "bulk-resume"));
                             }
-                            if tool_tile(ui, Icon::Pause, "Pause", can_pause, false, "Pause the selected download") {
-                                if let Some((i, _)) = sel {
-                                    actions.push((i, "pause"));
-                                }
+                            if tool_tile(ui, Icon::Pause, "Pause", can_pause, false, "Pause the selected downloads") {
+                                actions.push((0, "bulk-pause"));
                             }
-                            if tool_tile(ui, Icon::Delete, "Remove", sel.is_some(), false, "Remove the selected download from the list (asks first)") {
-                                if let Some((i, _)) = sel {
-                                    actions.push((i, "remove"));
-                                }
+                            if tool_tile(ui, Icon::Delete, "Remove", !selected.is_empty(), false, "Remove the selected downloads from the list (asks first)") {
+                                actions.push((0, "bulk-remove"));
                             }
                             tool_divider(ui);
                             if tool_tile(ui, Icon::StartAll, "Start all", !self.jobs.is_empty(), false, "Start all paused, queued and failed downloads") {
@@ -641,15 +641,19 @@ impl App {
                         let total: f64 = running.iter().map(|j| j.speed()).sum();
                         let merging = running.iter().filter(|j| j.ytdlp && j.post_processing()).count();
                         ui.add_space(14.0);
-                        let mut text = format!(
-                            "{} active \u{00b7} {}/s",
-                            running.len(),
-                            human(total as u64)
-                        );
+                        // 0.5.0: the number of active downloads is only in the pill at the top right.
+                        let mut text = format!("{}/s", human(total as u64));
                         if merging > 0 {
                             text.push_str(&format!(" \u{00b7} {merging} merging"));
                         }
-                        ui.label(RichText::new(text).size(12.0).family(semibold()).color(ACCENT()));
+                        ui.label(RichText::new(text).size(12.0).family(semibold()).color(ACCENT())).on_hover_text("Total speed");
+                    }
+                    if self.after_queue() != crate::power::After::Nothing {
+                        ui.add_space(14.0);
+                        let text = RichText::new(format!("When finished: {}  \u{2716}", self.after_queue().label().to_lowercase())).size(12.0).family(semibold()).color(WARN());
+                        if ui.add(egui::Button::new(text).frame(false)).on_hover_text("Click to turn this off").clicked() {
+                            self.set_after_queue(crate::power::After::Nothing);
+                        }
                     }
                 });
             });
@@ -751,8 +755,11 @@ impl App {
         });
     }
 
-    fn table(&mut self, ui: &mut egui::Ui, actions: &mut Vec<(usize, &'static str)>) {
-        let shown = self.jobs.iter().filter(|j| self.visible(j)).count();
+    fn table(&mut self, ui: &mut egui::Ui, actions: &mut Vec<(u64, &'static str)>) {
+        let visible: Vec<u64> = self.jobs.iter().filter(|j| self.visible(j)).map(|j| j.id).collect();
+        let shown = visible.len();
+        // Only rows that can be seen are selected, so an action never touches a hidden download.
+        self.selection.retain(|id| visible.contains(id));
         let total = self.jobs.len();
         // 0.2.1: the card gets exactly the remaining height (margins + border included), so the
         // last row is never cut off; the list scrolls inside it with a visible scroll bar.
@@ -766,8 +773,13 @@ impl App {
                 ui.label(RichText::new("Downloads").family(semibold()).size(15.0).color(TEXT()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(format!("{shown} / {total} shown")).size(11.5).color(DIM()));
+                    ui.add_space(4.0);
+                    self.search_box(ui);
                 });
             });
+            if self.selection.len() > 1 {
+                self.selection_bar(ui, actions);
+            }
             ui.add_space(2.0);
             // columns: name (flex), size, status, time left, transfer rate, actions
             const FIXED: [f32; 5] = [150.0, 178.0, 92.0, 108.0, 144.0];
@@ -803,7 +815,7 @@ impl App {
                         ui.label(RichText::new("Copy a download link (or a YouTube link) and paste it here.").color(DIM()));
                         ui.add_space(8.0);
                         if ui.add_sized([250.0, 36.0], button_widget("Paste URL from clipboard", true, 13.5)).on_hover_text("Adds the http(s) link that is on the clipboard").clicked() {
-                            actions.push((usize::MAX, "paste"));
+                            actions.push((0, "paste"));
                         }
                         ui.add_space(2.0);
                         if ui.add_sized([250.0, 30.0], button_widget("Type a URL\u{2026}", false, 13.0)).clicked() {
@@ -816,19 +828,22 @@ impl App {
                                 .color(DIM()),
                         );
                         if ui.add(egui::Button::new(RichText::new("Set up the browser bridge").size(11.5).color(ACCENT())).frame(false)).clicked() {
-                            actions.push((usize::MAX, "bridge"));
+                            actions.push((0, "bridge"));
                         }
                     });
                 } else if shown == 0 {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Nothing in this category.").color(DIM()));
+                        ui.label(RichText::new(if self.search.trim().is_empty() { "Nothing in this category." } else { "No download matches your search." }).color(DIM()));
+                        if !self.search.trim().is_empty() && action_button(ui, "Clear search", false).clicked() {
+                            actions.push((0, "clear-search"));
+                        }
                     });
                 }
                 ui.spacing_mut().item_spacing.y = 3.0;
                 let mut stripe = false;
-                for (index, job) in self.jobs.iter().enumerate() {
-                    if !self.visible(job) {
+                for job in &self.jobs {
+                    if !visible.contains(&job.id) {
                         continue;
                     }
                     stripe = !stripe;
@@ -837,7 +852,7 @@ impl App {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
-                    let selected = self.selected == Some(index);
+                    let selected = self.selection.contains(&job.id);
                     let hovered = ui.rect_contains_pointer(rect);
                     {
                         let p = ui.painter();
@@ -875,7 +890,9 @@ impl App {
                                 paint_progress(ui, srect, None, if phase.is_empty() { "Starting\u{2026}" } else { phase.as_str() });
                             }
                         } else if job.stream {
-                            paint_progress(ui, srect, None, "live");
+                            // 0.5.0: length of the video so far.
+                            let phase = job.phase();
+                            paint_progress(ui, srect, None, if phase.is_empty() { "live" } else { phase.as_str() });
                         } else if total_bytes == 0 {
                             paint_progress(ui, srect, None, &human_compact(job.done.load(Ordering::Relaxed)));
                         } else {
@@ -911,7 +928,7 @@ impl App {
                     }
                     // row actions: 0.2.1 only on the hovered or selected row; 0.2.2 failed rows always show Retry + Open log
                     if hovered || selected || status == Status::Error {
-                        let id = ui.scope_id().with(("row", index));
+                        let id = ui.scope_id().with(("row", job.id));
                         let mut bx = col(5) + 8.0;
                         let mut slot = || {
                             let r = Rect::from_center_size(pos2(bx + 14.0, cy), vec2(28.0, 28.0));
@@ -919,28 +936,31 @@ impl App {
                             r
                         };
                         if status == Status::Error {
-                            if row_icon_button(ui, slot(), id.with("retry"), Icon::Retry, ACCENT(), "Retry") {
-                                actions.push((index, "retry"));
+                            if job.link_expired() && row_icon_button(ui, slot(), id.with("refresh"), Icon::Link, ACCENT(), "Refresh download address (the link has probably expired)") {
+                                actions.push((job.id, "refresh"));
                             }
-                            if row_icon_button(ui, slot(), id.with("log"), Icon::Log, TEXT(), "Open log (pim.log)") {
-                                actions.push((index, "log"));
+                            if row_icon_button(ui, slot(), id.with("retry"), Icon::Retry, ACCENT(), "Retry") {
+                                actions.push((job.id, "retry"));
+                            }
+                            if !job.link_expired() && row_icon_button(ui, slot(), id.with("log"), Icon::Log, TEXT(), "Open log (pim.log)") {
+                                actions.push((job.id, "log"));
                             }
                         } else if matches!(status, Status::Paused | Status::Queued) {
                             if row_icon_button(ui, slot(), id.with("start"), Icon::Resume, ACCENT(), "Start") {
-                                actions.push((index, "start"));
+                                actions.push((job.id, "start"));
                             }
                         } else if status == Status::Downloading {
                             if row_icon_button(ui, slot(), id.with("pause"), Icon::Pause, WARN(), "Pause") {
-                                actions.push((index, "pause"));
+                                actions.push((job.id, "pause"));
                             }
-                        } else {
-                            slot();
+                        } else if row_icon_button(ui, slot(), id.with("verify"), Icon::Shield, TEXT(), "Check the SHA-256 checksum") {
+                            actions.push((job.id, "verify"));
                         }
                         if row_icon_button(ui, slot(), id.with("open"), Icon::Folder, TEXT(), "Open folder") {
-                            actions.push((index, "open"));
+                            actions.push((job.id, "open"));
                         }
                         if row_icon_button(ui, slot(), id.with("remove"), Icon::Delete, ERR(), "Remove from list\u{2026}") {
-                            actions.push((index, "remove"));
+                            actions.push((job.id, "remove"));
                         }
                     }
                     let mut hover = format!("{}\n{}\nSize: {size_text}", job.name, job.url);
@@ -960,16 +980,205 @@ impl App {
                     }
                     let resp = resp.on_hover_text(hover);
                     if resp.clicked() {
-                        self.selected = Some(index);
+                        let modifiers = ui.input(|i| i.modifiers);
+                        click_row(&mut self.selection, &mut self.anchor, &visible, job.id, modifiers.command, modifiers.shift);
                     }
+                    if resp.secondary_clicked() && !selected {
+                        click_row(&mut self.selection, &mut self.anchor, &visible, job.id, false, false);
+                    }
+                    let many = selected && self.selection.len() > 1;
+                    resp.context_menu(|ui| row_menu(ui, job, many, actions));
                     // 0.3.0: double-click opens the download's progress window (IDM-style).
                     if resp.double_clicked() {
-                        self.selected = Some(index);
                         self.progress.show(job.id);
                     }
                 }
             });
         });
+    }
+}
+
+impl App {
+    fn search_box(&mut self, ui: &mut egui::Ui) {
+        let id = egui::Id::unique("pim_search");
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .id(id)
+                .desired_width(230.0)
+                .font(egui::FontId::proportional(12.5))
+                .hint_text("Search name, site or status")
+                .margin(egui::Margin { left: 26, right: 22, top: 5, bottom: 5 }),
+        );
+        let left = Rect::from_center_size(pos2(resp.rect.left() + 14.0, resp.rect.center().y), vec2(15.0, 15.0));
+        icon(ui.painter(), Icon::Search, left, DIM());
+        if self.search.is_empty() {
+            return;
+        }
+        if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.search.clear();
+        }
+        let right = Rect::from_center_size(pos2(resp.rect.right() - 13.0, resp.rect.center().y), vec2(16.0, 16.0));
+        let clear = ui.interact(right, id.with("clear"), Sense::click()).on_hover_text("Clear the search");
+        icon(ui.painter(), Icon::Close, right, if clear.hovered() { TEXT() } else { DIM() });
+        if clear.clicked() {
+            self.search.clear();
+        }
+    }
+
+    /// Actions for two or more selected downloads.
+    fn selection_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<(u64, &'static str)>) {
+        let count = |want: &[Status]| self.jobs.iter().filter(|j| self.selection.contains(&j.id) && want.contains(&j.status())).count();
+        let items = [
+            ("Resume", "bulk-start", count(&[Status::Paused, Status::Queued])),
+            ("Pause", "bulk-pause", count(&[Status::Downloading])),
+            ("Retry", "bulk-retry", count(&[Status::Error])),
+        ];
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{} selected", self.selection.len())).family(semibold()).size(12.5).color(ACCENT()));
+            for (label, action, n) in items {
+                let text = if n > 0 { format!("{label} ({n})") } else { label.to_string() };
+                if ui.add_enabled_ui(n > 0, |ui| action_button(ui, &text, false)).inner.clicked() {
+                    actions.push((0, action));
+                }
+            }
+            if action_button(ui, "Remove\u{2026}", false).clicked() {
+                actions.push((0, "bulk-remove"));
+            }
+            if action_button(ui, "Clear selection", false).clicked() {
+                self.selection.clear();
+            }
+        });
+        ui.add_space(2.0);
+    }
+
+    fn selected_with(&self, want: &[Status]) -> Vec<u64> {
+        self.jobs.iter().filter(|j| self.selection.contains(&j.id) && want.contains(&j.status())).map(|j| j.id).collect()
+    }
+
+    fn run_action(&mut self, id: u64, action: &str) {
+        let job = self.jobs.iter().find(|j| j.id == id).cloned();
+        match (action, job) {
+            ("start", Some(job)) => start(&job),
+            ("retry", Some(job)) => {
+                crate::pimlog::info(format!("Retry by the user: '{}'", job.name));
+                start(&job);
+                self.status = format!("Retrying {}\u{2026}", job.name);
+            }
+            ("pause", Some(job)) => job.pause(),
+            ("open", Some(job)) => crate::platform::open_path(&job.dest),
+            ("refresh", Some(_)) => self.begin_refresh(id),
+            ("verify", Some(_)) => self.progress.show_verify(id),
+            ("remove", Some(_)) => self.confirm_remove = vec![id],
+            ("log", _) => open_log_file(),
+            ("bulk-resume", _) => self.resume_many(&self.selected_with(&[Status::Paused, Status::Queued, Status::Error])),
+            ("bulk-start", _) => self.resume_many(&self.selected_with(&[Status::Paused, Status::Queued])),
+            ("bulk-retry", _) => self.resume_many(&self.selected_with(&[Status::Error])),
+            ("bulk-pause", _) => {
+                let ids = self.selected_with(&[Status::Downloading]);
+                self.jobs.iter().filter(|j| ids.contains(&j.id)).for_each(Job::pause);
+            }
+            ("bulk-remove", _) => self.confirm_remove = self.jobs.iter().filter(|j| self.selection.contains(&j.id)).map(|j| j.id).collect(),
+            ("clear-search", _) => self.search.clear(),
+            ("paste", _) => self.paste_from_clipboard(),
+            ("bridge", _) => {
+                self.settings_tab = SettingsTab::Firefox;
+                self.settings_open = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Right-click menu of a row; `many` = the row is part of a larger selection.
+fn row_menu(ui: &mut egui::Ui, job: &Job, many: bool, actions: &mut Vec<(u64, &'static str)>) {
+    let status = job.status();
+    let mut item = |ui: &mut egui::Ui, show: bool, label: &str, action: &'static str| {
+        if show && ui.button(label).clicked() {
+            actions.push((job.id, action));
+            ui.close();
+        }
+    };
+    if many {
+        item(ui, true, "Resume or retry selected", "bulk-resume");
+        item(ui, true, "Pause selected", "bulk-pause");
+        ui.separator();
+        item(ui, true, "Remove selected\u{2026}", "bulk-remove");
+        return;
+    }
+    item(ui, matches!(status, Status::Paused | Status::Queued), "Resume", "start");
+    item(ui, status == Status::Downloading, "Pause", "pause");
+    item(ui, status == Status::Error, "Retry", "retry");
+    item(ui, job.can_refresh(), "Refresh download address\u{2026}", "refresh");
+    item(ui, true, "SHA-256 checksum\u{2026}", "verify");
+    ui.separator();
+    if ui.button("Copy download address").clicked() {
+        ui.ctx().copy_text(job.url.clone());
+        ui.close();
+    }
+    item(ui, true, "Open folder", "open");
+    item(ui, status == Status::Error, "Open log", "log");
+    ui.separator();
+    item(ui, true, "Remove\u{2026}", "remove");
+}
+
+/// Every word must be in the name, in the address (without its query) or in the status.
+fn matches_search(search: &str, name: &str, url: &str, status: &str) -> bool {
+    let text = format!("{name}\n{}\n{status}", url.split(['?', '#']).next().unwrap_or("")).to_lowercase();
+    search.to_lowercase().split_whitespace().all(|word| text.contains(word))
+}
+
+/// Click = only this row, Ctrl (Command on a Mac) = add or remove it, Shift = everything between
+/// the last clicked row and this one.
+fn click_row(selection: &mut std::collections::HashSet<u64>, anchor: &mut Option<u64>, visible: &[u64], id: u64, toggle: bool, range: bool) {
+    let at = |id: u64| visible.iter().position(|v| *v == id);
+    if range && let (Some(a), Some(b)) = (anchor.and_then(at), at(id)) {
+        if !toggle {
+            selection.clear();
+        }
+        selection.extend(&visible[a.min(b)..=a.max(b)]);
+        return;
+    }
+    if toggle {
+        if !selection.remove(&id) {
+            selection.insert(id);
+        }
+    } else {
+        selection.clear();
+        selection.insert(id);
+    }
+    *anchor = Some(id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search() {
+        let hit = |s: &str| matches_search(s, "Ubuntu-24.04.iso", "https://releases.example.org/a/Ubuntu-24.04.iso?token=secret", "Paused");
+        assert!(hit("") && hit("  ") && hit("ubuntu") && hit("EXAMPLE.org iso") && hit("paused ubu"));
+        assert!(!hit("ubuntu debian") && !hit("secret") && !hit("done"));
+    }
+
+    #[test]
+    fn selecting() {
+        let (mut sel, mut anchor) = (std::collections::HashSet::new(), None);
+        let rows = [10, 20, 30, 40];
+        let sorted = |s: &std::collections::HashSet<u64>| { let mut v: Vec<u64> = s.iter().copied().collect(); v.sort(); v };
+        click_row(&mut sel, &mut anchor, &rows, 20, false, false);
+        assert_eq!(sorted(&sel), [20]);
+        click_row(&mut sel, &mut anchor, &rows, 40, false, true);
+        assert_eq!(sorted(&sel), [20, 30, 40]);
+        click_row(&mut sel, &mut anchor, &rows, 10, false, true);
+        assert_eq!(sorted(&sel), [10, 20]);
+        click_row(&mut sel, &mut anchor, &rows, 40, true, false);
+        assert_eq!(sorted(&sel), [10, 20, 40]);
+        click_row(&mut sel, &mut anchor, &rows, 10, true, false);
+        assert_eq!(sorted(&sel), [20, 40]);
+        // the row the range started at is no longer shown
+        anchor = Some(99);
+        click_row(&mut sel, &mut anchor, &rows, 30, false, true);
+        assert_eq!(sorted(&sel), [30]);
     }
 }
 
@@ -984,10 +1193,10 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Close-to-tray, tray Exit and --minimized (runs while hidden too).
         self.tray_logic(ctx);
+        self.power_step();
+        self.save_queue();
         if ctx.input(|i| i.viewport().minimized == Some(true)) || crate::tray::is_hidden() {
-            while let Ok(request) = self.api_rx.try_recv() {
-                self.add_url(request.url, request.headers, request.quality);
-            }
+            self.receive(ctx);
             self.apply_schedule();
             if self.auto_start {
                 self.schedule();
@@ -1002,17 +1211,24 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.progress.wake_sent = None;
         self.ensure_assets(&ctx);
-        while let Ok(request) = self.api_rx.try_recv() {
-            self.add_url(request.url, request.headers, request.quality);
-        }
+        self.receive(&ctx);
         self.apply_schedule();
-        let mut actions: Vec<(usize, &'static str)> = Vec::new();
+        let mut actions: Vec<(u64, &'static str)> = Vec::new();
         if ui.input(|i| i.key_pressed(egui::Key::F12)) {
             self.settings_open = true;
         }
-        if self.confirm_remove.is_none() && !self.settings_open && ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
-            if let Some(index) = self.selected {
-                actions.push((index, "remove"));
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            ui.memory_mut(|m| m.request_focus(egui::Id::unique("pim_search")));
+        }
+        if self.confirm_remove.is_empty() && !self.settings_open && self.refresh.is_none() && ui.memory(|m| m.focused().is_none()) {
+            if ui.input(|i| i.key_pressed(egui::Key::Delete)) && !self.selection.is_empty() {
+                actions.push((0, "bulk-remove"));
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+                self.selection = self.jobs.iter().filter(|j| self.visible(j)).map(|j| j.id).collect();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.selection.clear();
             }
         }
 
@@ -1029,48 +1245,8 @@ impl eframe::App for App {
                 self.table(ui, &mut actions);
             });
 
-        for (index, action) in actions {
-            match action {
-                "start" => {
-                    if let Some(job) = self.jobs.get(index) {
-                        start(job);
-                    }
-                }
-                "retry" => {
-                    if let Some(job) = self.jobs.get(index) {
-                        crate::pimlog::info(format!("Retry by the user: '{}'", job.name));
-                        start(job);
-                        self.status = format!("Retrying {}\u{2026}", job.name);
-                    }
-                }
-                "log" => open_log_file(),
-                "pause" => {
-                    if let Some(job) = self.jobs.get(index) {
-                        job.cancel.store(true, Ordering::SeqCst);
-                        job.set_status(Status::Paused);
-                    }
-                }
-                "open" => {
-                    if let Some(job) = self.jobs.get(index) {
-                        crate::platform::open_path(std::path::Path::new(&job.dest));
-                    }
-                }
-                "remove" => {
-                    // 0.2.1: ask first (see extras_ui.rs remove_dialog)
-                    if let Some(job) = self.jobs.get(index) {
-                        self.confirm_remove = Some((index, job.name.clone()));
-                    }
-                }
-                "paste" => self.paste_from_clipboard(),
-                "bridge" => {
-                    self.settings_tab = SettingsTab::Firefox;
-                    self.settings_open = true;
-                }
-                _ => {}
-            }
-        }
-        if self.selected.is_some_and(|s| s >= self.jobs.len()) {
-            self.selected = None;
+        for (id, action) in actions {
+            self.run_action(id, action);
         }
         if self.auto_start {
             self.schedule();
@@ -1081,9 +1257,16 @@ impl eframe::App for App {
         self.update_prompts(&ctx);
         self.exit_dialogs(&ctx);
         self.remove_dialog(&ctx);
+        self.refresh_window(&ctx);
+        self.power_window(&ctx);
+        self.import_window(&ctx);
         // 0.3.0: standalone progress window per active download.
         self.progress_windows(&ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    fn on_exit(&mut self) {
+        self.save_queue();
     }
 }
 
@@ -1138,7 +1321,7 @@ pub(crate) fn demo_jobs(app: &mut App) {
         }
         thread::sleep(Duration::from_millis(100));
     });
-    app.selected = Some(0);
+    app.selection = app.jobs.first().map(|j| j.id).into_iter().collect();
     app.status = "Added to queue.".into();
 }
 
@@ -1224,6 +1407,10 @@ fn open_firefox_addon() {
 
 /// chromium-extension folder next to the exe (installed by the setup), else the exe folder.
 fn chromium_extension_folder() -> PathBuf {
+    // Screenshots show the folder of a normal Windows installation.
+    if crate::autostart::is_demo() {
+        return PathBuf::from(r"C:\Program Files\Pro Internet Manager\chromium-extension");
+    }
     // macOS: a copy outside the app, because a browser cannot open a folder inside an app.
     #[cfg(target_os = "macos")]
     if let Some(folder) = crate::platform::mac_extension_folder() {

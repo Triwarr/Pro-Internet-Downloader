@@ -1,0 +1,49 @@
+# Publishes a release that was built and tested by release.yml and then signed.
+# Starts when installer/signatures/<version>/ is added; it has the number of the run (RUN), the
+# checksums (SHA256SUMS.txt) and their signature (SHA256SUMS.txt.sig).
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths: ["installer/signatures/*/*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: publish
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the signature
+        id: signed
+        run: |
+          V="$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)"; D="installer/signatures/$V"
+          base64 -d "$D/SHA256SUMS.txt.sig" > /tmp/sig
+          openssl pkeyutl -verify -rawin -pubin -inkey installer/signatures/public-key.pem -in "$D/SHA256SUMS.txt" -sigfile /tmp/sig
+          echo "dir=$D" >> "$GITHUB_OUTPUT"; echo "run=$(grep -oE '^[0-9]+' "$D/RUN")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/files
+          run-id: ${{ steps.signed.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Check the files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.signed.outputs.run }}
+          DIR: ${{ steps.signed.outputs.dir }}
+        run: |
+          find /tmp/files -name SHA256SUMS.txt -delete
+          mkdir /tmp/check; find /tmp/files -type f -exec ln -s {} /tmp/check/ \;
+          cp "$DIR/SHA256SUMS.txt" "$DIR/SHA256SUMS.txt.sig" /tmp/check/
+          (cd /tmp/check && sha256sum -c --strict SHA256SUMS.txt)
+          export RELEASE_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)"
+          PATCH=yes; grep -q '^patch=no' installer/release-request.txt && PATCH=no
+          installer/publish-release.sh /tmp/files "$PATCH" "$DIR"

@@ -294,12 +294,24 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+// 0.3.5: while the app waits for a new link of an expired download ("Refresh download address"),
+// the next browser download goes to the app, also when takeover is off.
+async function appWaitsForLink() {
+  try {
+    const settings = await getSettings();
+    const response = await fetch("http://127.0.0.1:" + settings.apiPort + "/ping", { cache: "no-store" });
+    return response.ok && (await response.json()).refresh === true;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Takeover: Chromium has no download tab id, so the referrer is used as Referer.
 // The download is cancelled right after it starts (it may flash in the download bubble).
 chrome.downloads.onCreated.addListener(async (item) => {
   try {
     const settings = await getSettings();
-    if (!settings.takeover) return;
+    if (!settings.takeover && !(await appWaitsForLink())) return;
     if (item.byExtensionId) return;
     const url = item.finalUrl || item.url;
     if (!/^https?:\/\//i.test(url)) return;

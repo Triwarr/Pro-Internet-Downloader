@@ -16,10 +16,12 @@ Good to know
 - Browser extensions: Firefox and Zen use the signed add-on, Chrome, Brave and Edge the
   chromium-extension folder. See Options > Browser bridge. There is no Safari extension.
 - Updates: the app checks GitHub at every start. Click Update, then Apply update.
-- Settings and log: ~/Library/Application Support/Pro Internet Downloader
+- Settings and log: ~/Library/Application Support/Pro Internet Manager
 
 Remove: delete the app from Applications, and the folder above if you like.
 
+User guide: https://github.com/Triwarr/Pro-Internet-Manager/blob/main/docs/USER-GUIDE.md
+
 yt-dlp, FFmpeg and Deno are included, see NOTICE.txt inside the app.
 License: GNU General Public License v3 or later.
-https://github.com/Triwarr/Pro-Internet-Downloader
+https://github.com/Triwarr/Pro-Internet-Manager

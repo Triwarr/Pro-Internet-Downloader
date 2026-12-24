@@ -1,6 +1,21 @@
 Pro Internet Manager - patch notes
 ==================================
 
+Version 0.5.0
+- New: "Refresh download address". When a link has expired (HTTP 401, 403 or 410) the app opens the page it came from, takes the new link from the browser extension and continues where the download stopped.
+- New: a search box, and selecting several downloads with Ctrl or Shift to resume, pause, retry or remove them together. Right-click a download for all actions.
+- New: the list of downloads is kept after a restart. Unfinished downloads come back as paused. Cookies and logins are never saved.
+- New: Downloads > "When the queue finishes": sleep or shut down, after a countdown that you can cancel.
+- New: SHA-256 check. Paste the checksum from the website, before or after the download, or copy the calculated one.
+- New: File > "Import links", a limit for the total speed and a limit for the connections per server.
+- Safer downloads: every download has its own folder for its parts, and every part is checked. Two files with the same name, a file that changes on the server, a quick pause and resume, or old leftovers can no longer end in a damaged file.
+- Safer updates: the app only installs updates that are signed by the publisher.
+- Pausing a stream or a YouTube video now really stops it. A stream with a missing piece is reported as an error.
+- Fixed: a crash with some links that have a % and special characters, and names that Windows does not allow (such as con.txt).
+- Browser extension 0.3.5: a web page can no longer press its buttons, and it helps with expired links.
+- The settings folder is now called "Pro Internet Manager"; your settings are moved. The files for Windows, Linux and Mac are now in one release on GitHub.
+- Easier to read error texts in the Azeroth theme. The number of active downloads is shown only once.
+
 Version 0.4.0
 - New: Pro Internet Manager for Mac (Apple silicon and Intel): menu bar icon, progress windows, start on login, browser bridge and built-in updates.
 - New: a Changelog button on the update screen (also in the Help menu) shows what changed in every version. When an update is waiting it also shows what is new in that version.

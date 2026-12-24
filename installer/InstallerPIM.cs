@@ -209,7 +209,7 @@ internal static class Engine
     public const string IconName = "ProInternetManager.ico";
     public const string UninstallExe = "Uninstall.exe";
     public const string ListFile = "uninstall.dat";
-    public const string Version = "0.4.0";
+    public const string Version = "0.5.0";
     public const string Publisher = "Triwar Design";
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProInternetManager";
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -239,7 +239,9 @@ internal static class Engine
 
     // 0.2.3: own data folder of Pro Internet Manager (logs, config, theme, update state). The folder
     // %APPDATA%\RustDownloadManager belongs to the original Rust Download Manager and is never touched.
-    public static string SettingsDir() { return Path.Combine(DataRoot(Environment.SpecialFolder.ApplicationData, "Roaming"), "Pro Internet Downloader"); }
+    public static string SettingsDir() { return Path.Combine(DataRoot(Environment.SpecialFolder.ApplicationData, "Roaming"), "Pro Internet Manager"); }
+    // Name of that folder up to 0.4.0; the app renames it at its first start.
+    static string OldSettingsDir() { return Path.Combine(DataRoot(Environment.SpecialFolder.ApplicationData, "Roaming"), "Pro Internet Downloader"); }
     // Downloaded updates and the updated yt-dlp copy.
     public static string LocalDataDir() { return Path.Combine(DataRoot(Environment.SpecialFolder.LocalApplicationData, "Local"), "ProInternetManager"); }
     // PIM_SETUP_TESTROOT=<folder> points both data folders into <folder>\Roaming and <folder>\Local (tests only).
@@ -658,9 +660,11 @@ internal static class Engine
         catch (Exception e) { log("Registry: " + e.Message); }
         if (purge)
         {
-            string sd = SettingsDir();
-            try { if (Directory.Exists(sd)) { Directory.Delete(sd, true); log("Settings removed: " + sd); } }
-            catch (Exception e) { log("Settings: " + e.Message); }
+            foreach (string sd in new[] { SettingsDir(), OldSettingsDir() })
+            {
+                try { if (Directory.Exists(sd)) { Directory.Delete(sd, true); log("Settings removed: " + sd); } }
+                catch (Exception e) { log("Settings: " + e.Message); }
+            }
             string ld = LocalDataDir();
             try { if (Directory.Exists(ld)) { Directory.Delete(ld, true); log("Update files removed: " + ld); } }
             catch (Exception e) { log("Update files: " + e.Message); }
@@ -1550,7 +1554,7 @@ internal sealed class SetupForm : ThemedForm
         Card c = CardAt(0, 234, CW, 84);
         optPurge = new ToggleOption("purgeBox", "Also remove settings and logs", false) { Location = P(20, 8), Size = Sz(CW - 40, 30) };
         c.Controls.Add(optPurge);
-        c.Controls.Add(Lbl("%APPDATA%\\Pro Internet Downloader (settings, theme, logs) and downloaded updates. The folder of the original Rust Download Manager is not touched.", 56, 38, CW - 76, 42, 9f, Theme.Dim, false));
+        c.Controls.Add(Lbl("%APPDATA%\\Pro Internet Manager (settings, theme, logs) and downloaded updates. The folder of the original Rust Download Manager is not touched.", 56, 38, CW - 76, 42, 9f, Theme.Dim, false));
         optPurge.CheckedChanged += delegate { c.Selected = optPurge.Checked; };
         WireClick(c, delegate { optPurge.Checked = !optPurge.Checked; }, optPurge);
         p.Controls.Add(c);

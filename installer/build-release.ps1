@@ -51,9 +51,16 @@ $portable['README.txt'] = @{ Text = (Get-Content "$S\README-portable.txt" -Raw).
 Pack 'portable' "ProInternetManager-$Version-portable" $portable
 $full['README.txt'] = @{ Text = (Get-Content "$S\README-full.txt" -Raw).Replace('{VERSION}', $Version).Replace('{NEW}', $new) }
 Pack 'full' "ProInternetManager-$Version" $full
-$manifest = [ordered]@{ product = 'Pro Internet Manager'; version = $Version; from = $From; files = @([ordered]@{
-  path = $Main; role = 'main'; size = (Get-Item "$P\$Main").Length; sha256 = (Get-FileHash "$P\$Main").Hash.ToLower() }) } | ConvertTo-Json -Depth 4
-Pack 'patch' '' ([ordered]@{ 'pim-patch.json' = @{ Text = $manifest }; $Main = "$P\$Main" })
+# The in-app update: the app and the browser extension
+$update = [ordered]@{ $Main = "$P\$Main" }
+Get-ChildItem "$Root\extensions\chromium" -File | ForEach-Object { $update["chromium-extension/$($_.Name)"] = $_.FullName }
+$list = foreach ($f in $update.GetEnumerator()) { [ordered]@{ path = $f.Key; role = $(if ($f.Key -eq $Main) { 'main' } else { 'file' }); size = (Get-Item $f.Value).Length; sha256 = (Get-FileHash $f.Value).Hash.ToLower() } }
+$manifest = [ordered]@{ product = 'Pro Internet Manager'; version = $Version; from = $From; files = @($list) } | ConvertTo-Json -Depth 4
+$zip = "$S\dist\ProInternetManager-$Version-patch.zip"; if (Test-Path $zip) { Remove-Item $zip }
+$archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
+$entry = $archive.CreateEntry('pim-patch.json').Open(); $bytes = [Text.Encoding]::UTF8.GetBytes($manifest); $entry.Write($bytes, 0, $bytes.Length); $entry.Close()
+foreach ($f in $update.GetEnumerator()) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.Value, $f.Key, 'Optimal') | Out-Null }
+$archive.Dispose()
 
 $sums = Get-ChildItem "$S\dist" -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLower())  $($_.Name)" }
 [IO.File]::WriteAllText("$S\dist\SHA256SUMS.txt", ($sums -join "`n") + "`n")

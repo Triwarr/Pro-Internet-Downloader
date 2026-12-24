@@ -273,7 +273,7 @@ const AZEROTH: Palette = Palette {
     serif: true,
     ok: rgb(150, 200, 80),
     warn: rgb(240, 170, 60),
-    err: rgb(230, 80, 60),
+    err: rgb(255, 138, 114),
     info: rgb(120, 170, 230),
 };
 
@@ -592,12 +592,14 @@ pub fn set_theme_info(kind: ThemeKind) {
 }
 
 /// /ping body: the original `{"ok":true}` plus "app" and "theme" (old extensions ignore the extras).
+/// 0.5.0: "refresh" is true while the app waits for a new link of an expired download.
 pub fn ping_json() -> String {
+    let refresh = crate::refresh::WAITING.load(Ordering::Relaxed);
     let theme = THEME_INFO.lock().map(|s| s.clone()).unwrap_or_default();
     if theme.is_empty() {
-        "{\"ok\":true,\"app\":\"Pro Internet Manager\"}".to_string()
+        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"refresh\":{refresh}}}")
     } else {
-        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"theme\":{theme}}}")
+        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"refresh\":{refresh},\"theme\":{theme}}}")
     }
 }
 
@@ -810,6 +812,9 @@ pub enum Icon {
     Palette,
     Retry,
     Log,
+    Link,
+    Shield,
+    Search,
 }
 
 pub fn icon(p: &egui::Painter, kind: Icon, rect: Rect, color: Color32) {
@@ -947,6 +952,21 @@ pub fn icon(p: &egui::Painter, kind: Icon, rect: Rect, color: Color32) {
                 color,
                 Stroke::NONE,
             ));
+        }
+        Icon::Link => {
+            // 0.5.0: two chain links (refresh the download address)
+            line(&[(10.5, 13.5), (13.5, 10.5)]);
+            line(&[(9.0, 9.5), (5.5, 13.0), (5.5, 16.5), (7.5, 18.5), (11.0, 18.5), (14.5, 15.0)]);
+            line(&[(15.0, 14.5), (18.5, 11.0), (18.5, 7.5), (16.5, 5.5), (13.0, 5.5), (9.5, 9.0)]);
+        }
+        Icon::Shield => {
+            // 0.5.0: shield with a check mark (verify the checksum)
+            line(&[(12.0, 3.5), (19.0, 6.0), (19.0, 12.0), (16.5, 16.5), (12.0, 20.5), (7.5, 16.5), (5.0, 12.0), (5.0, 6.0), (12.0, 3.5)]);
+            line(&[(8.8, 11.8), (11.2, 14.2), (15.4, 9.2)]);
+        }
+        Icon::Search => {
+            p.circle_stroke(at(10.5, 10.5), 6.0 * u, st);
+            line(&[(15.0, 15.0), (20.0, 20.0)]);
         }
         Icon::Log => {
             // 0.2.2: sheet with text lines (open the log file)

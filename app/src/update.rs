@@ -2,12 +2,14 @@
 //!
 //! - The current version is CARGO_PKG_VERSION (Cargo.toml).
 //! - At every start the app reads the releases of this project on GitHub (DEFAULT_VERSION_URL)
-//!   and takes the newest one for this system, see `parse_releases`.
+//!   and takes the newest one with a file for this system, see `parse_releases`.
 //! - A custom build can use a version file instead: `key=value` lines (or a JSON object) with
 //!   version=, type=, notes=, optional sha256= / size= / file= and patchnotes=; the file then
 //!   comes from DOWNLOAD_URL.
 //! - "Download update" saves the file to %LOCALAPPDATA%\ProInternetManager\updates\
 //!   (handles Google's "can't scan for viruses" confirmation page), checks size and sha256.
+//! - 0.5.0: every release has SHA256SUMS.txt with an Ed25519 signature. Without a valid signature
+//!   of the built-in key nothing is downloaded or installed.
 //! - 0.2.1: `type=patch` updates are zip files with a `pim-patch.json` manifest. "Apply update"
 //!   starts a temporary copy of the exe as updater (`--apply-update=<zip> --target=<dir> ...`),
 //!   which waits for the app to exit, backs up the replaced files to `<dir>\_backup_<old>\`,
@@ -30,8 +32,22 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// PIM_VERSION_URL (at build time) can point to another releases list or to a version.txt.
 pub const DEFAULT_VERSION_URL: &str = match option_env!("PIM_VERSION_URL") {
     Some(u) => u,
-    None => "https://api.github.com/repos/Triwarr/Pro-Internet-Downloader/releases?per_page=30",
+    // The number of the repository: it stays the same when the repository gets another name.
+    None => "https://api.github.com/repositories/1442364242/releases?per_page=30",
 };
+/// 0.5.0: public half of the key that signs every release (Ed25519, hex). The private half is not
+/// on GitHub, so an account that was taken over cannot send updates. Set PIM_UPDATE_KEY at build
+/// time for your own fork.
+const UPDATE_KEY: &str = match option_env!("PIM_UPDATE_KEY") {
+    Some(k) => k,
+    None => "da58794f058c64bd817dae079553a9da30e97b52e8a246a616fe0f043819ef55",
+};
+/// Key for the update tests (`--test-update-key=`, only read by `--check-update-selftest`).
+static TEST_KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// Signed list of the files of a release, and its signature (base64).
+const SUMS: &str = "SHA256SUMS.txt";
+const SUMS_SIG: &str = "SHA256SUMS.txt.sig";
+
 /// Second source, used when the first one fails (empty = none). Set PIM_FALLBACK_VERSION_URL at build time.
 pub const FALLBACK_VERSION_URL: &str = match option_env!("PIM_FALLBACK_VERSION_URL") { Some(u) => u, None => "" };
 /// Download folder or file for a version.txt source (a releases list contains the links itself).
@@ -43,39 +59,38 @@ fn initial_download_url(info: &UpdateInfo) -> String {
     if info.url.is_empty() { DOWNLOAD_URL.to_string() } else { info.url.clone() }
 }
 
-/// End of the release tag for this system (Windows: a plain version tag).
-#[cfg(windows)]
-const TAG_SUFFIX: &str = "";
-#[cfg(target_os = "linux")]
-const TAG_SUFFIX: &str = "-linux";
-#[cfg(target_os = "macos")]
-const TAG_SUFFIX: &str = "-macos";
-/// End of the file names for this system: the patch and the full package.
+/// End of the file names for this system: the small update and the full package. Every release has
+/// the files of all systems (0.5.0). Only the Windows one may end in `-patch.zip`: Windows versions
+/// up to 0.4.0 take the first file with that ending.
 #[cfg(windows)]
 const FILES: (&str, &str) = ("-patch.zip", "-Setup.exe");
 #[cfg(target_os = "linux")]
-const FILES: (&str, &str) = ("-patch.zip", "-linux-x86_64.tar.gz");
+const FILES: (&str, &str) = ("-linux-x86_64-update.zip", "-linux-x86_64.tar.gz");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const FILES: (&str, &str) = ("-macos-apple-silicon-patch.zip", "-macos-apple-silicon.dmg");
+const FILES: (&str, &str) = ("-macos-apple-silicon-update.zip", "-macos-apple-silicon.dmg");
 #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
-const FILES: (&str, &str) = ("-macos-intel-patch.zip", "-macos-intel.dmg");
+const FILES: (&str, &str) = ("-macos-intel-update.zip", "-macos-intel.dmg");
 
-/// Newest release for this system in a GitHub releases list (macOS: tags with `-macos`). Linux releases have a tag that ends
-/// in `-linux`, Windows releases a plain version tag. Drafts, pre-releases and releases without a
-/// usable file are skipped. A `-patch.zip` is preferred (it is applied by the app itself); attach
-/// one only when nothing but the app changed. GitHub gives the size and SHA-256 of every file.
+/// Newest release in a GitHub releases list that has a file for this system. The tag is a plain
+/// version; tags such as `v0.4.0-linux` are from older versions. Drafts, pre-releases and releases
+/// without a usable file are skipped. The small update is preferred (the app applies it itself);
+/// attach one only when nothing but the app changed. GitHub gives the size and SHA-256 of a file.
 fn parse_releases(text: &str, allow_patch: bool) -> Result<UpdateInfo, String> {
     let list: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|e| format!("The list of releases is not valid: {e}"))?;
     let mut best: Option<UpdateInfo> = None;
     for release in &list {
         let flag = |k: &str| release.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
         let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
-        let version = tag.strip_suffix(TAG_SUFFIX);
-        let Some(version) = version.map(|v| v.trim_start_matches(['v', 'V'])) else { continue };
+        let version = tag.trim_start_matches(['v', 'V']);
         let plain = version.split('.').count() == 3 && version.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
         if flag("draft") || flag("prerelease") || !plain || best.as_ref().is_some_and(|b| !is_newer(version, &b.version)) {
             continue;
         }
+        let link = |name: &str| {
+            let assets = release.get("assets").and_then(|a| a.as_array());
+            let asset = assets.into_iter().flatten().find(|a| a.get("name").and_then(|v| v.as_str()) == Some(name));
+            asset.and_then(|a| a.get("browser_download_url")).and_then(|v| v.as_str()).unwrap_or("").to_string()
+        };
         let pick = |suffix: &str, kind: &str| -> Option<UpdateInfo> {
             release.get("assets")?.as_array()?.iter().find_map(|asset| {
                 let text = |k: &str| asset.get(k).and_then(|v| v.as_str()).unwrap_or("");
@@ -88,6 +103,8 @@ fn parse_releases(text: &str, allow_patch: bool) -> Result<UpdateInfo, String> {
                     size: asset.get("size").and_then(|v| v.as_u64()),
                     sha256: sha256.map(str::to_ascii_lowercase),
                     kind: kind.to_string(),
+                    sums: link(SUMS),
+                    sums_sig: link(SUMS_SIG),
                     ..Default::default()
                 })
             })
@@ -139,6 +156,9 @@ pub struct UpdateInfo {
     pub changelog: String,
     /// Direct link to the file (releases list); empty = look it up behind DOWNLOAD_URL.
     pub url: String,
+    /// Links to the signed list of files and to its signature.
+    pub sums: String,
+    pub sums_sig: String,
 }
 
 impl UpdateInfo {
@@ -731,7 +751,7 @@ fn filename_from_disposition(value: &str) -> Option<String> {
     if let Some(pos) = value.find("filename*=") {
         let raw = value[pos + 10..].split(';').next().unwrap_or("").trim();
         let raw = raw.rsplit("''").next().unwrap_or(raw).trim_matches('"');
-        let decoded = crate::percent_decode(raw);
+        let decoded = crate::download::percent_decode(raw);
         if !decoded.is_empty() {
             return Some(decoded);
         }
@@ -832,10 +852,68 @@ fn open_download(client: &reqwest::blocking::Client, info: &UpdateInfo) -> Resul
     Err("Too many hops while looking for the update file.".into())
 }
 
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    (text.len() % 2 == 0 && text.is_ascii()).then(|| (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect())?
+}
+
+fn from_base64(text: &str) -> Option<Vec<u8>> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut out, mut bits, mut count) = (Vec::new(), 0u32, 0);
+    for c in text.trim().trim_end_matches('=').bytes() {
+        bits = bits << 6 | TABLE.iter().position(|t| *t == c)? as u32;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// SHA-256 of `file` from the list, when the list has a valid signature of `key`. The file name
+/// has the version in it, so an old signed release cannot be offered as a new one.
+fn signed_sha256(key: &str, sums: &[u8], signature: &str, file: &str, version: &str) -> Result<String, String> {
+    use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+    let valid = match (from_hex(key), from_base64(signature)) {
+        (Some(key), Some(signature)) => UnparsedPublicKey::new(&ED25519, key).verify(sums, &signature).is_ok(),
+        _ => false,
+    };
+    if !valid {
+        return Err("The signature of this update is not valid. It was not made by the publisher, so nothing was installed.".into());
+    }
+    if !file.starts_with(&format!("ProInternetManager-{version}-")) {
+        return Err("This update file belongs to another version, so nothing was installed.".into());
+    }
+    let list = String::from_utf8_lossy(sums);
+    let line = list.lines().filter_map(|l| l.split_once(char::is_whitespace)).find(|(_, name)| name.trim().trim_start_matches('*') == file);
+    line.map(|(hash, _)| hash.to_ascii_lowercase()).filter(|h| h.len() == 64).ok_or_else(|| "This update file is not in the signed list, so nothing was installed.".into())
+}
+
+/// Reads and checks the signed list of the release of `info`.
+fn trusted_sha256(info: &UpdateInfo) -> Result<String, String> {
+    if info.sums.is_empty() || info.sums_sig.is_empty() {
+        return Err("This update is not signed, so nothing was installed.".into());
+    }
+    let client = client(Duration::from_secs(30))?;
+    let read = |url: &str| -> Result<Vec<u8>, String> {
+        let response = client.get(url).send().map_err(|e| readable(&e))?;
+        if !response.status().is_success() {
+            return Err(format!("The signature could not be read (HTTP {}).", response.status()));
+        }
+        let mut body = Vec::new();
+        response.take(256 * 1024).read_to_end(&mut body).map_err(|e| e.to_string())?;
+        Ok(body)
+    };
+    let signature = String::from_utf8_lossy(&read(&info.sums_sig)?).into_owned();
+    signed_sha256(TEST_KEY.get().map(String::as_str).unwrap_or(UPDATE_KEY), &read(&info.sums)?, &signature, &info.file, &info.version)
+}
+
 /// Blocking download of the update for `info` into `dir`. Progress via `progress(done, total)`.
 pub fn download_to(info: &UpdateInfo, dir: &Path, mut progress: impl FnMut(u64, Option<u64>)) -> Result<PathBuf, String> {
     let client = client(Duration::from_secs(60 * 60))?;
-    crate::pimlog::info("Update download: downloading update");
+    let trusted = trusted_sha256(info).inspect_err(|e| crate::pimlog::error(format!("Update download: {e}")))?;
+    crate::pimlog::info("Update download: signature OK, downloading update");
     let mut response = open_download(&client, info)?;
     let status = response.status();
     if !status.is_success() {
@@ -893,14 +971,11 @@ pub fn download_to(info: &UpdateInfo, dir: &Path, mut progress: impl FnMut(u64, 
         }
     }
     let digest = hex(&hasher.finish());
-    match &info.sha256 {
-        Some(expected) if !expected.eq_ignore_ascii_case(&digest) => {
-            crate::pimlog::error(format!("Update download: sha256 mismatch (expected {expected}, got {digest})"));
-            return fail("Checksum (sha256) mismatch: the downloaded file is not the expected update. It was deleted.".into());
-        }
-        Some(_) => crate::pimlog::info(format!("Update download: sha256 OK ({digest})")),
-        None => crate::pimlog::info(format!("Update download: sha256 {digest} (no sha256= in version file, not verified)")),
+    if !trusted.eq_ignore_ascii_case(&digest) || info.sha256.as_ref().is_some_and(|h| !h.eq_ignore_ascii_case(&digest)) {
+        crate::pimlog::error(format!("Update download: sha256 mismatch (signed {trusted}, got {digest})"));
+        return fail("Checksum (sha256) mismatch: the downloaded file is not the expected update. It was deleted.".into());
     }
+    crate::pimlog::info(format!("Update download: sha256 OK ({digest})"));
     let _ = fs::remove_file(&final_path);
     fs::rename(&part, &final_path).map_err(|e| format!("Could not rename the downloaded file: {e}"))?;
     crate::pimlog::info(format!("Update download: saved {name} ({done} bytes) in the updates folder"));
@@ -1155,6 +1230,9 @@ pub fn selftest(url_override: Option<String>) -> i32 {
     out!("built-in patch notes {APP_VERSION}: {} line(s)", notes_for(APP_VERSION).lines().count());
     out!("semver 0.2.1 > 0.2.0: {}, 0.2.0 > 0.2.0: {}, 0.10.0 > 0.9.9: {}", is_newer("0.2.1", "0.2.0"), is_newer("0.2.0", "0.2.0"), is_newer("0.10.0", "0.9.9"));
     let custom = url_override.is_some();
+    if let Some(key) = std::env::args().find_map(|a| a.strip_prefix("--test-update-key=").map(str::to_string)).filter(|_| custom) {
+        let _ = TEST_KEY.set(key);
+    }
     let url = url_override.unwrap_or_else(|| DEFAULT_VERSION_URL.to_string());
     out!("current version: {APP_VERSION}");
     out!("version source: {}", if custom { "custom (test)" } else { "built-in" });
@@ -1740,4 +1818,61 @@ fn apply_patch(zip: &Path, target: &Path, exe_name: &str, from: &str) -> Result<
         }
     }
     Ok(manifest.version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(name: &str) -> serde_json::Value {
+        serde_json::json!({"name": name, "state": "uploaded", "size": 5, "digest": format!("sha256:{}", "a".repeat(64)), "browser_download_url": format!("https://example.invalid/{name}")})
+    }
+
+    #[test]
+    fn signatures() {
+        // Test key made for this test only.
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
+        let key = hex(pair.public_key().as_ref());
+        let base64 = |bytes: &[u8]| -> String {
+            const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            bytes.chunks(3).flat_map(|c| {
+                let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+                (0..4).map(move |i| if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' })
+            }).collect()
+        };
+        let hash = "ab".repeat(32);
+        let sums = format!("{}  ProInternetManager-1.0.0-other.zip\n{hash}  ProInternetManager-1.0.0-patch.zip\n", "cd".repeat(32));
+        let sig = base64(pair.sign(sums.as_bytes()).as_ref());
+        let check = |sums: &str, sig: &str, file: &str, version: &str| signed_sha256(&key, sums.as_bytes(), sig, file, version);
+        let file = "ProInternetManager-1.0.0-patch.zip";
+        assert_eq!(check(&sums, &sig, file, "1.0.0"), Ok(hash.clone()));
+        assert_eq!(check(&sums, &format!("{sig}\n"), file, "1.0.0"), Ok(hash));
+        assert!(check(&sums.replace("ab", "ac"), &sig, file, "1.0.0").is_err(), "changed list");
+        assert!(check(&sums, &sig, file, "9.0.0").is_err(), "old release offered as a new one");
+        assert!(check(&sums, &sig, "ProInternetManager-1.0.0-extra.zip", "1.0.0").is_err(), "file not in the list");
+        assert!(check(&sums, "", file, "1.0.0").is_err() && check(&sums, "AAAA", file, "1.0.0").is_err());
+        assert!(signed_sha256(UPDATE_KEY, sums.as_bytes(), &sig, file, "1.0.0").is_err(), "another key");
+        assert!(from_hex(UPDATE_KEY).is_some_and(|k| k.len() == 32));
+        assert!(trusted_sha256(&UpdateInfo::default()).unwrap_err().contains("not signed"));
+    }
+
+    #[test]
+    fn one_release_for_all_systems() {
+        let names = ["ProInternetManager-0.5.1-Setup.exe", "ProInternetManager-0.5.1-full.zip", "ProInternetManager-0.5.1-linux-x86_64-update.zip", "ProInternetManager-0.5.1-linux-x86_64.tar.gz",
+            "ProInternetManager-0.5.1-macos-apple-silicon-update.zip", "ProInternetManager-0.5.1-macos-apple-silicon.dmg", "ProInternetManager-0.5.1-macos-intel-update.zip",
+            "ProInternetManager-0.5.1-macos-intel.dmg", "ProInternetManager-0.5.1-patch.zip", "ProInternetManager-0.5.1-portable.zip"];
+        let all: Vec<_> = names.iter().map(|n| asset(n)).collect();
+        let release = |tag: &str, assets: &[serde_json::Value]| serde_json::json!({"tag_name": tag, "html_url": "", "draft": false, "prerelease": false, "assets": assets});
+        let list = serde_json::json!([release("v0.6.0", &[asset("other.zip")]), release("v0.9.0-linux", &all), release("v0.9.0-macos", &all), release("v0.5.1", &all), release("v0.5.0", &all)]).to_string();
+        let (patch, full) = if cfg!(windows) { ("0.5.1-patch.zip", "0.5.1-Setup.exe") }
+            else if cfg!(target_os = "linux") { ("0.5.1-linux-x86_64-update.zip", "0.5.1-linux-x86_64.tar.gz") }
+            else if cfg!(target_arch = "aarch64") { ("0.5.1-macos-apple-silicon-update.zip", "0.5.1-macos-apple-silicon.dmg") }
+            else { ("0.5.1-macos-intel-update.zip", "0.5.1-macos-intel.dmg") };
+        let info = parse_releases(&list, true).unwrap();
+        assert_eq!((info.version.as_str(), info.file, info.kind.as_str()), ("0.5.1", format!("ProInternetManager-{patch}"), "patch"));
+        assert_eq!(parse_releases(&list, false).unwrap().file, format!("ProInternetManager-{full}"));
+        // What Windows 0.4.0 does: the first file that ends in -patch.zip must be the Windows one.
+        assert_eq!(names.iter().find(|n| n.ends_with("-patch.zip")), Some(&"ProInternetManager-0.5.1-patch.zip"));
+    }
 }

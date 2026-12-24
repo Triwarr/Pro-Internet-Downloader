@@ -26,6 +26,11 @@ appears at the top-right of the page. Click the globe to slide out the list:
 "YouTube · MP4 · up to 1080p Full HD", "Stream (HLS) · adaptive",
 "VTT · EN subtitles". Drag the pill to move it, X hides it for that page.
 
+Refresh download address:
+While the app waits for a new link of an expired download, the next browser download
+goes to the app by itself (add-on 0.3.5 or newer with app 0.5.0 or newer). With an older
+add-on: right-click the link > Download with Pro Internet Manager.
+
 Theme:
 The app's /ping answer carries the active theme (colours + icon key).
 The toolbar icon, popup, settings page and in-page pill follow it

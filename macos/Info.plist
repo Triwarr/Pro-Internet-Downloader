@@ -38,5 +38,7 @@
 	<string>Needed when you choose to save downloads on this drive.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright (C) Triwar Design. GNU GPL v3 or later.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>To shut down this Mac when your downloads are finished, if you choose that.</string>
 </dict>
 </plist>

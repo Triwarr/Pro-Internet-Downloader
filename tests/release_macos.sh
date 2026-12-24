@@ -4,7 +4,7 @@
 set -euo pipefail
 DMG="$1"; TESTS="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(dirname "$TESTS")"
 W="$(cd "$(mktemp -d)" && pwd -P)"; APP="$W/Applications/Pro Internet Manager.app"; EXE="$APP/Contents/MacOS/pro-internet-manager"
-DATA="$HOME/Library/Application Support/Pro Internet Downloader"; LOG="$DATA/logs/pim.log"
+DATA="$HOME/Library/Application Support/Pro Internet Manager"; LOG="$DATA/logs/pim.log"
 CPU=$([ "$(uname -m)" = arm64 ] && echo apple-silicon || echo intel)
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 pid() { pgrep -f "^$EXE" | head -1 || true; }
@@ -61,17 +61,26 @@ mkdir "$W/new"; cp -R "$APP" "$W/new/"; NEW="$W/new/Pro Internet Manager.app"
 plutil -replace CFBundleShortVersionString -string 9.9.9 "$NEW/Contents/Info.plist"; "$ROOT/macos/sign.sh" "$NEW" 2>/dev/null
 python3 "$ROOT/macos/make-patch.py" "$NEW" 9.9.9 "$W/patch.zip"
 OLD="$(sum "$EXE")"; UPDATED="$(sum "$NEW/Contents/MacOS/pro-internet-manager")"; [ "$OLD" != "$UPDATED" ]
-for mode in bad good; do
+KEY="$(python3 "$TESTS/fake_releases.py" --key)"
+for mode in bad forged unsigned good; do
   python3 "$TESTS/fake_releases.py" "$W/patch.zip" "macos-$CPU" 8766 $mode & FAKE=$!
-  ready 8766; "$EXE" --check-update-selftest=http://127.0.0.1:8766/releases --apply | grep -E 'DOWNLOAD|APPLY' || true
+  ready 8766; "$EXE" --check-update-selftest=http://127.0.0.1:8766/releases "--test-update-key=$KEY" --apply | grep -E 'DOWNLOAD|APPLY' || true
   sleep 8; kill $FAKE
-  if [ $mode = bad ]; then [ "$(sum "$EXE")" = "$OLD" ] || fail "a wrong checksum was not refused"; echo "OK: wrong checksum refused"
+  if [ $mode != good ]; then [ "$(sum "$EXE")" = "$OLD" ] || fail "an update was not refused: $mode"; echo "OK: $mode update refused"
   else [ "$(sum "$EXE")" = "$UPDATED" ] || fail "the update was not installed"
     codesign --verify --deep --strict "$APP" || fail "signature after the update"
     [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = 9.9.9 ] || fail "version after the update"
     grep -q 'Updater: restarted' "$LOG" || fail "not restarted"; echo "OK: updated, signature valid, restarted"; fi
 done
 quit; open "$APP"; expect "1 0" "the updated app starts"; quit
+# --- the public 0.4.0 updates itself to this version
+curl -fsSL --retry 3 -o "$W/old.dmg" "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.4.0-macos/ProInternetManager-0.4.0-macos-$CPU.dmg"
+hdiutil attach -nobrowse -readonly -mountpoint "$W/mnt" "$W/old.dmg" >/dev/null; mkdir "$W/old"; cp -R "$W/mnt/Pro Internet Manager.app" "$W/old/"; hdiutil detach "$W/mnt" >/dev/null
+O="$W/old/Pro Internet Manager.app"; cp "$O/Contents/MacOS/pro-internet-manager" "$W/updater"
+"$W/updater" --apply-update="$(ls "${DMG%.dmg}"-update.zip)" --target="$O/Contents" --exe-name=MacOS/pro-internet-manager --from-version=0.4.0 || fail "update from 0.4.0"
+codesign --verify --deep --strict "$O" || fail "signature after the update from 0.4.0"
+"$O/Contents/MacOS/pro-internet-manager" --version-probe && [ ! -e "$HOME/Library/Application Support/Pro Internet Downloader" ] || fail "data folder of 0.4.0"
+echo "OK: 0.4.0 updated to this version, signature valid"
 touch "$APP/Contents/blocked"
 python3 - "$EXE" "$W/half.zip" <<'PY'
 import hashlib, json, sys, zipfile

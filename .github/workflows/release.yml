@@ -1,10 +1,10 @@
-# Builds, tests and publishes a complete release for Windows, Linux and macOS; no Windows PC or Mac needed.
+# Builds and tests a complete release for Windows, Linux and macOS; no Windows PC or Mac needed.
 # 1. Set the version in app/Cargo.toml, installer/InstallerPIM.cs and app/patchnotes.txt.
 # 2. Start this workflow: Actions tab > Release > Run workflow, or change installer/release-request.txt.
-# It builds the version on main. An existing release of the same version gets the new files.
-# Nothing is published unless every test passes. The Windows tools and background picture come from
-# the published 0.2.5 Setup. `patch=no` in the request: ffmpeg, deno, yt-dlp or the extension changed,
-# so users need the full package.
+# 3. When every test has passed: sign the checksums (installer/signatures/README.md). That starts
+#    publish.yml, which puts the files on GitHub. Nothing is published without a valid signature.
+# The Windows tools and background picture come from the published 0.2.5 Setup. `patch=no` in the
+# request: ffmpeg, deno or yt-dlp changed, so users need the full package.
 name: Release
 
 on:
@@ -104,20 +104,21 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  publish:
+  checksums:
+    # The list that has to be signed. The key is not on GitHub: see installer/signatures/README.md.
     needs: [windows, linux, macos]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          path: /tmp/files
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          PATCH=yes; grep -q '^patch=no' installer/release-request.txt && PATCH=no
-          installer/publish-release.sh /tmp/files "$PATCH"
+          path: files
+      - run: |
+          (cd files && find . -type f ! -name SHA256SUMS.txt -exec sha256sum {} + | sed -E 's#  .*/#  #' | sort -k2) > SHA256SUMS.txt
+          echo "RUN $GITHUB_RUN_ID"; echo "----- SHA256SUMS.txt"; cat SHA256SUMS.txt; echo "-----"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
