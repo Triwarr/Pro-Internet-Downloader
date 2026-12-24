@@ -19,6 +19,9 @@
 Pro Internet Manager is free and open source, and everything runs on your own computer: no account,
 no ads, no cloud. It is made by Triwar Design.
 
+It works the way you know from Internet Download Manager (IDM), but it is an independent clean-room
+implementation: no code, assets or branding from IDM or any other download manager.
+
 ![The main window of Pro Internet Manager with the Pro Lime theme: the address field at the top and a list of downloads with their progress](docs/screenshots/main-pro-lime.png)
 
 > **New to Pro Internet Manager?** The [**user guide**](docs/USER-GUIDE.md) shows step by step how to do
