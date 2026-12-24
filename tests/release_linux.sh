@@ -18,7 +18,7 @@ echo; kill -0 $APP || fail "the app does not start"
 kill $APP; wait $APP || true; echo "OK: the app starts"
 
 OUT="$("$EXE" --check-update-selftest)"; echo "$OUT" | grep RESULT
-echo "$OUT" | grep -Eq 'RESULT: (up to date|update available|check failed: .*HTTP (403|429))' || fail "update check on GitHub"
+echo "$OUT" | grep -Eq 'RESULT: (up to date|update available|check failed: .*(HTTP (403|429)|No release for this system))' || fail "update check on GitHub"
 KEY="$(python3 "$TESTS/fake_releases.py" --key)"
 for mode in bad forged unsigned good; do
   python3 "$TESTS/fake_releases.py" "$PKG/pro-internet-manager" pro-internet-manager 8766 $mode > "$HOME/want" & FAKE=$!

@@ -38,7 +38,7 @@ python3 "$TESTS/slow_server.py" & SERVER=$!
 ready 8765
 curl -sf -X POST -H 'Content-Type: application/json' -d '{"url":"http://127.0.0.1:8765/smoke.bin"}' http://127.0.0.1:18500/add; echo
 expect "1 1" "progress window opens while hidden"; sleep 1; shot progress
-for _ in $(seq 1 60); do [ -f "$W/downloads/smoke.bin" ] && break; sleep 1; done
+for _ in $(seq 1 60); do [ -s "$W/downloads/smoke.bin" ] && break; sleep 1; done
 sleep 1; [ "$(sum "$W/downloads/smoke.bin")" = "$WANT" ] || fail "the downloaded file is wrong"; echo "OK: download"
 FIRST="$(pid)"; open "$APP"; expect "2 0" "opening the app again shows the window"; sleep 1; shot main
 [ "$(pid)" = "$FIRST" ] || fail "a second copy started"
