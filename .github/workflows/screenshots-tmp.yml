@@ -1,0 +1,15 @@
+name: Screenshots (temporary)
+on:
+  push:
+    branches: [screenshots-3]
+jobs:
+  shots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked --manifest-path app/Cargo.toml
+      - shell: pwsh
+        run: |
+          tests/screenshots_windows.ps1 -Exe (Resolve-Path app/target/release/rust-download-manager.exe) -Out C:\shots
+          foreach ($n in 'download-window', 'checksum', 'options-scheduler', 'main-pro-lime') { $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\shots\$n.png")); for ($i = 0; $i -lt $t.Length; $i += 60000) { "PIC $n $($t.Substring($i, [Math]::Min(60000, $t.Length - $i)))" } }

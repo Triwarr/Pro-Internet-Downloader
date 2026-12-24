@@ -9,6 +9,7 @@ Everything runs on your own computer. It is free software under the GNU General 
 - Downloads files and videos (video downloads use yt-dlp and ffmpeg, with a bundled JavaScript runtime, so you never have to install anything yourself).
 - Browser extension for Firefox and Chromium browsers (Chrome, Edge, Brave) that lists the downloadable sources on the page you are on, with type and quality.
 - Several connections per file, pause and resume, also after a restart. An expired link can be replaced by a new one without starting again.
+- A window for every download with its speed, time left and all connections; close it whenever you like, the download goes on.
 - Safe results: every part is checked, so a download is either complete and correct or it ends with a clear error. Optional SHA-256 check.
 - Download list with search, selecting several downloads at once, importing many links, a scheduler, and sleep or shut down when everything is finished.
 - Limits for the total speed and for the connections per server.
@@ -28,6 +29,12 @@ Everything runs on your own computer. It is free software under the GNU General 
 | --- | --- | --- |
 | ![Midnight theme](docs/screenshots/theme-midnight.png) | ![Graphite theme](docs/screenshots/theme-graphite.png) | ![Azeroth theme](docs/screenshots/theme-azeroth.png) |
 
+![Download window](docs/screenshots/download-window.png)
+*Every download has its own window: progress, speed, time left and what each connection is doing. Double-click a download in the list to open it again.*
+
+![SHA-256 check](docs/screenshots/checksum.png)
+*Paste the checksum from the website: the app tells you if the file is complete and unchanged.*
+
 ![Several downloads selected](docs/screenshots/selection.png)
 *Select several downloads with Ctrl or Shift and resume, pause, retry or remove them together.*
 
@@ -42,6 +49,9 @@ Everything runs on your own computer. It is free software under the GNU General 
 
 ![Options, Connection tab](docs/screenshots/options-connection.png)
 *Options > Connection: connections per file, speed limit and connections per server.*
+
+![Options, Scheduler tab](docs/screenshots/options-scheduler.png)
+*Options > Scheduler: download in a daily time window, and sleep or shut down when the queue is finished.*
 
 ![Options, Browser bridge tab](docs/screenshots/options-browser-bridge.png)
 *Options > Browser bridge: connection status and setup steps for Firefox and Chromium browsers.*

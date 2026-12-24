@@ -1961,11 +1961,21 @@ fn main() -> eframe::Result {
         if let Some(text) = args.iter().find_map(|a| a.strip_prefix("--folder=")) {
             app.folder_text = text.to_string();
             app.folder = PathBuf::from(text);
+            app.jobs.iter_mut().for_each(|j| j.dest = PathBuf::from(text));
         }
         if let Some(text) = args.iter().find_map(|a| a.strip_prefix("--search=")) {
             app.search = text.to_string();
         }
         app.progress.quiet = !args.iter().any(|a| a == "--demo-progress");
+        if args.iter().any(|a| a == "--after-queue=sleep") {
+            app.set_after_queue(power::After::Sleep);
+        }
+        // Preview: the separate window of a running download, or the checksum of a finished one.
+        match args.iter().find_map(|a| a.strip_prefix("--demo-window=")) {
+            Some("progress") => app.demo_window(Status::Downloading),
+            Some("checksum") => app.demo_window(Status::Done),
+            _ => {}
+        }
         if args.iter().any(|a| a == "--demo-select") {
             app.selection = app.jobs.iter().skip(3).take(4).map(|j| j.id).collect();
         }
