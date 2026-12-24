@@ -1,11 +1,27 @@
 # Takes the screenshots of the README from the preview mode of the app (sample data, no network).
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class Shot {
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+  public delegate bool Each(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(Each f, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  // The window of one download: visible, of this process, and not the main window.
+  public static IntPtr Second(int pid) { IntPtr found = IntPtr.Zero;
+    EnumWindows((h, p) => { int id; GetWindowThreadProcessId(h, out id); var s = new System.Text.StringBuilder(300); GetWindowText(h, s, 300);
+      if (id == pid && IsWindowVisible(h) && s.Length > 0 && s.ToString() != "Pro Internet Manager") { found = h; return false; } return true; }, IntPtr.Zero);
+    return found; }
+  // The main window: the largest visible one with the name of the app. MainWindowHandle can be a helper window.
+  public static IntPtr Main(int pid) { IntPtr found = IntPtr.Zero; int most = 0;
+    EnumWindows((h, p) => { int id; GetWindowThreadProcessId(h, out id); var s = new System.Text.StringBuilder(300); GetWindowText(h, s, 300); Rect r;
+      if (id == pid && IsWindowVisible(h) && s.ToString() == "Pro Internet Manager" && GetWindowRect(h, out r) && (r.R - r.L) * (r.B - r.T) > most) { found = h; most = (r.R - r.L) * (r.B - r.T); } return true; }, IntPtr.Zero);
+    return found; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -31,12 +47,24 @@ $shots = [ordered]@{
   'options-general' = '--options=general'; 'options-connection' = '--options=connection'; 'options-browser-bridge' = '--options=firefox'
   'help-updates' = '--updates'; 'update-available' = '--demo-update-prompt'; 'updated' = '--demo-updated'
   'selection' = '--demo-select'; 'refresh-address' = '--demo-refresh'; 'import-links' = '--demo-import'
+  'options-scheduler' = '--options=scheduler --after-queue=sleep'
+  'download-window' = '--demo-window=progress'; 'checksum' = '--demo-window=checksum'
 }
 foreach ($name in $shots.Keys) {
+  if ($Only -and $name -ne 'warm-up' -and $name -notin $Only) { continue }
   $p = Start-Process $Exe "--demo `"--folder=D:\Downloads`" $($shots[$name])" -PassThru
-  foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break } }
-  $h = $p.MainWindowHandle
-  [Shot]::SetWindowPos($h, [IntPtr](-1), 10, 10, 1296, 843, 0) | Out-Null; [Shot]::SetForegroundWindow($h) | Out-Null; [Shot]::SetCursorPos(1, 1) | Out-Null
+  foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; if ([Shot]::Main($p.Id) -ne 0) { break } }
+  if ($shots[$name] -like '*--demo-window=*') {
+    Start-Sleep 4; $h = [Shot]::Second($p.Id); if ($h -eq 0) { throw "No download window for $name" }
+    [Shot]::SetWindowPos($h, [IntPtr](-1), 60, 60, 0, 0, 1) | Out-Null   # keep its size
+  } else {
+    # Again: right after the start the app can still place its window itself.
+    foreach ($i in 1..3) {
+      $h = [Shot]::Main($p.Id); if ($h -eq 0) { throw "No main window for $name" }
+      [Shot]::SetWindowPos($h, [IntPtr](-1), 10, 10, 1296, 843, 0) | Out-Null; Start-Sleep 2
+    }
+  }
+  [Shot]::SetForegroundWindow($h) | Out-Null; [Shot]::SetCursorPos(1, 1) | Out-Null
   Start-Sleep 4
   $r = New-Object Shot+Rect; [Shot]::DwmGetWindowAttribute($h, 9, [ref]$r, 16) | Out-Null
   $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)

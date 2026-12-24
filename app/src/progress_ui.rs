@@ -77,6 +77,23 @@ impl Windows {
 }
 
 impl App {
+    /// Preview (`--demo-window=`): opens the window of the first sample download with `status`.
+    pub(crate) fn demo_window(&mut self, status: Status) {
+        let Some(job) = self.jobs.iter().find(|j| j.status() == status) else { return };
+        if status == Status::Done {
+            // SHA-256 of an empty text: sample data, the sample file does not exist.
+            let sample = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+            *job.hash.lock().unwrap_or_else(|e| e.into_inner()) = crate::verify::Hash::Ready(sample.into());
+            *job.expected.lock().unwrap_or_else(|e| e.into_inner()) = sample.into();
+            self.progress.show_verify(job.id);
+        } else {
+            self.progress.show(job.id);
+            if let Some(window) = self.progress.open.get_mut(&job.id) {
+                window.details = true;
+            }
+        }
+    }
+
     /// 0.3.1: called from `logic` while the main window is hidden or minimized. eframe then runs
     /// no egui pass, and opening a window outside a pass panics. So when a progress window has to
     /// open, ask for one full pass: `RequestPaintWhileHidden` makes eframe run `ui` for a hidden

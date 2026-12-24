@@ -87,7 +87,8 @@ impl App {
             }
             _ => {}
         }
-        if self.power.after == After::Nothing {
+        // The preview only shows the choice.
+        if self.power.after == After::Nothing || autostart::is_demo() {
             return;
         }
         let jobs: Vec<(u64, Status)> = self.jobs.iter().map(|j| (j.id, j.status())).collect();
