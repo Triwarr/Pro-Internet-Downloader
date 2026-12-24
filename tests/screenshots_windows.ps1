@@ -16,6 +16,12 @@ public static class Shot {
     EnumWindows((h, p) => { int id; GetWindowThreadProcessId(h, out id); var s = new System.Text.StringBuilder(300); GetWindowText(h, s, 300);
       if (id == pid && IsWindowVisible(h) && s.Length > 0 && s.ToString() != "Pro Internet Manager") { found = h; return false; } return true; }, IntPtr.Zero);
     return found; }
+  // The main window: the largest visible one with the name of the app. MainWindowHandle can be a helper window.
+  public static IntPtr Main(int pid) { IntPtr found = IntPtr.Zero; int most = 0;
+    EnumWindows((h, p) => { int id; GetWindowThreadProcessId(h, out id); var s = new System.Text.StringBuilder(300); GetWindowText(h, s, 300); Rect r;
+      if (id == pid && IsWindowVisible(h) && s.ToString() == "Pro Internet Manager" && GetWindowRect(h, out r) && (r.R - r.L) * (r.B - r.T) > most) { found = h; most = (r.R - r.L) * (r.B - r.T); } return true; }, IntPtr.Zero);
+    return found; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -52,9 +58,9 @@ foreach ($name in $shots.Keys) {
     Start-Sleep 4; $h = [Shot]::Second($p.Id); if ($h -eq 0) { throw "No download window for $name" }
     [Shot]::SetWindowPos($h, [IntPtr](-1), 60, 60, 0, 0, 1) | Out-Null   # keep its size
   } else {
-    # Twice: right after the start the app can still place its window itself.
-    foreach ($i in 1..2) {
-      $p.Refresh(); $h = $p.MainWindowHandle
+    # Again: right after the start the app can still place its window itself.
+    foreach ($i in 1..3) {
+      $h = [Shot]::Main($p.Id); if ($h -eq 0) { throw "No main window for $name" }
       [Shot]::SetWindowPos($h, [IntPtr](-1), 10, 10, 1296, 843, 0) | Out-Null; Start-Sleep 2
     }
   }

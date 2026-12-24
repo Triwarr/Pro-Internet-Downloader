@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- The animation at the top of the main page. film.py makes pim.gif from it; draw(t) shows the moment t (seconds).
+     Open it with ?play to watch it, or ?t=5 for one moment. -->
+<meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1200px;height:600px;overflow:hidden;background:#0d0e12;font-family:Inter,sans-serif;color:#eef0f5;position:relative;
+--bg1:#15171d;--bg2:#1d2028;--bg3:#282c37;--line:#2b2f3a;--muted:#9aa1b3;--lime:#7ec52b}
+.a{position:absolute}
+.panel{left:520px;top:36px;width:640px;height:360px;border-radius:14px;overflow:hidden;background:var(--bg1);border:1.5px solid var(--line)}
+.word{left:60px;top:90px;height:130px;width:470px;overflow:hidden}.word b{display:block;font:800 88px/118px "Inter Display";letter-spacing:-2.5px;white-space:nowrap}
+.under{left:64px;top:222px;height:7px}.sub{left:62px;top:246px;font:500 25px/35px Inter;color:var(--muted);white-space:nowrap}
+#home{inset:0 0 164px 0}#icon{left:138px;top:118px;width:200px;height:200px}
+#home h1{position:absolute;left:374px;top:118px;font:800 74px/1 "Inter Display";letter-spacing:-3px;white-space:nowrap}
+#home p{position:absolute;left:378px;font:600 28px/1 Inter;white-space:nowrap}
+#strip{left:0;top:436px;width:1200px;height:164px;background:var(--bg1);border-top:1.5px solid var(--line)}
+.tick{width:2px;background:#4a5060}.block{top:38px;height:54px;border-radius:9px;border:2px solid transparent;font:700 20px/50px Inter;text-align:center}
+.cell{top:107px;height:38px;border-radius:5px;background:var(--bg3);overflow:hidden}.cell i{position:absolute;left:0;top:0;bottom:0;background:var(--lime)}
+#head{top:-1px;width:26px;height:165px}
+/* browser */
+#web .bar{height:46px;background:var(--bg2);display:flex;align-items:center;gap:8px;padding:0 18px}#web .bar b{width:11px;height:11px;border-radius:9px;background:#4a5060}
+#web .url{flex:1;margin-left:12px;height:28px;border-radius:8px;background:#0d0e12;font:500 16px/28px Inter;color:var(--muted);padding-left:13px}
+#page{left:0;top:46px;width:640px;height:314px;background:#e8edf2}.bone{border-radius:4px;background:#c8d1dd}
+#vid{left:30px;top:26px;width:330px;height:186px;border-radius:10px;background:#5b95f2;overflow:hidden}
+#dl{left:30px;top:236px;width:200px;height:52px;border-radius:10px;background:#7ec52b;color:#10200a;font:700 21px/52px Inter;text-align:center}
+#globe{width:56px;height:56px;left:560px;top:286px;border-radius:30px;background:#15171d;border:2px solid var(--lime)}
+#srcs{left:352px;top:92px;width:264px;height:184px;border-radius:13px;background:#15171d;border:1.5px solid var(--line)}
+.src{left:12px;width:240px;height:48px;border-radius:9px;background:var(--bg2);font:600 18px/48px Inter;padding-left:14px}.src em{position:absolute;right:13px;font-style:normal;font-weight:700}
+/* the file */
+.ftop{left:0;top:0;width:640px;height:110px}.badge{left:28px;top:30px;width:54px;height:54px;border-radius:12px;font:800 16px/54px Inter;text-align:center;color:#1b1204;background:#e8aa48}
+.nm{left:100px;top:31px;font:700 25px/1.15 Inter;white-space:nowrap}.st{left:100px;top:64px;font:600 19px/1 Inter;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pc{right:28px;top:32px;font:800 46px/1 "Inter Display";letter-spacing:-1.5px;font-variant-numeric:tabular-nums}
+.trk{left:28px;top:112px;width:584px;height:26px;border-radius:7px;background:var(--bg3);overflow:hidden}.trk i{position:absolute;top:0;bottom:0}
+.lane{width:140px;height:78px;border-radius:10px;background:var(--bg2);border:1.5px solid var(--line);overflow:hidden}.lane i{position:absolute;left:0;bottom:0;height:7px;background:var(--lime)}
+.lane b{position:absolute;left:14px;top:10px;font:500 14px/1 Inter;color:var(--muted)}.lane span{position:absolute;left:14px;top:32px;font:700 21px/1 Inter;font-variant-numeric:tabular-nums}
+.chip{border-radius:14px;height:60px;padding:0 24px;font:700 23px/57px Inter;white-space:nowrap;border:2px solid}
+#hash{left:28px;top:166px;font:600 22px/36px "DejaVu Sans Mono",monospace;color:#6d7486;white-space:pre}
+/* lists */
+.row{left:22px;width:596px;height:54px;border-radius:10px;background:var(--bg2);border:2px solid transparent;font:600 19px/50px Inter;padding-left:44px}.row u{position:absolute;left:15px;top:13px;width:13px;height:24px;border-radius:4px}
+.row em{position:absolute;right:18px;top:0;font-style:normal;color:var(--muted);font-weight:500}
+#search{left:22px;top:20px;width:596px;height:52px;border-radius:26px;background:#0d0e12;border:2px solid var(--line);font:600 21px/48px Inter;padding-left:56px}
+.theme .t{left:0;top:0;width:640px;height:66px;font:700 23px/66px Inter;padding-left:66px}.theme .r{left:20px;width:600px;height:50px;border-radius:9px;font:600 19px/50px Inter;padding-left:44px}.theme .r u{position:absolute;left:15px;top:13px;width:12px;height:24px;border-radius:4px}
+.theme .r i{position:absolute;right:20px;top:20px;height:10px;width:190px;border-radius:5px;overflow:hidden}.theme .r i s{position:absolute;left:0;top:0;bottom:0}
+.os{top:318px;width:196px;height:62px;border-radius:13px;background:#15171d;border:2px solid var(--line);font:700 24px/58px Inter;text-align:center}
+</style>
+<div id="stage"></div><div id="strip" class="a"></div>
+<script>
+'use strict';
+const L='#7ec52b',S=[['Grab','Files, videos and streams,<br>right from your browser','#2e5ca0','#5696f0'],['Speed up','Several connections<br>for every file','#4b7a1c','#7ec52b'],['Continue','Link expired? Get a new one<br>and go on where it stopped','#b07426','#e8aa48'],['Verify','Every part is checked,<br>with SHA-256 if you like','#237a68','#38bda4'],['Organize','Search, select, schedule,<br>and sleep when finished','#6848a0','#ab7df0'],['Anywhere','Windows, Linux and Mac,<br>in four themes','#aa4052','#f06e6e']];
+const T0=1.5,D=2.75,T1=T0+S.length*D,END=T1+2,TX=40,TW=1120,BW=TW/S.length,$=(s,e=document)=>e.querySelector(s),$$=(s,e=document)=>[...e.querySelectorAll(s)];
+const cl=x=>Math.max(0,Math.min(1,x)),pr=(t,a,d)=>cl((t-a)/d),mix=(a,b,k)=>a+(b-a)*k,out=x=>1-Math.pow(1-x,3),io=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,back=x=>{const c=1.6;return x<=0?0:x>=1?1:1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
+const rnd=n=>{const v=Math.sin(n*127.1+31.7)*43758.5453;return v-Math.floor(v)};
+const put=(e,o,x=0,y=0,s=1)=>{e.style.visibility=o<.004?'hidden':'visible';e.style.opacity=o;e.style.transform=`translate(${x}px,${y}px) scale(${s})`};
+const arrow=(c,w=30)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.500V15M7 10.500L12 15.500L17 10.500M4.500 20H19.500"/></svg>`;
+const globe=`<svg class="a" style="left:10px;top:10px" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="${L}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12H21M12 3C8 8 8 16 12 21M12 3C16 8 16 16 12 21"/></svg>`;
+const file=(ext,name)=>`<div class="a badge">${ext}</div><div class="a nm">${name}</div><div class="a st"></div><div class="a pc"></div><div class="a trk">${'<i></i>'.repeat(8)}</div>`;
+const TH=[['#7ec52b','#0f150c','#1a2415','#33442a','#f2f6ee'],['#5cc8ff','#0b1322','#15233d','#2a4066','#eaf4ff'],['#d6d8da','#131415','#212324','#3e4143','#f4f4f4'],['#f2bd45','#1c130b','#2e2012','#5a4422','#fdf1d8']];
+const LIST=[['holiday-1080p.mp4','#aa4052','68%'],['project-assets.zip','#e8aa48','Done'],['lecture-07.mp3','#5696f0','Done'],['photos-2026.zip','#e8aa48','41%'],['report.pdf','#ab7df0','Done']];
+$('#stage').innerHTML=`<div id="home" class="a"><img id="icon" class="a" src="icon.png"><h1>Pro Internet Manager</h1><p style="top:214px">Fast, safe downloads.</p><p style="top:262px;font-size:22px;font-weight:500;color:#9aa1b3">Free and open source, for Windows, Linux and Mac</p></div>`+S.map(s=>`<div class="ch a" style="inset:0"><div class="a word"><b>${s[0]}</b></div><div class="a under" style="background:${s[3]}"></div><div class="a sub">${s[1]}</div><div class="view a" style="left:0;top:0"></div></div>`).join('');
+const V=$$('.view'),CH=$$('.ch');
+V[0].innerHTML=`<div id="web" class="a panel"><div class="bar"><b></b><b></b><b></b><div class="url">example.org/video</div></div><div id="page" class="a"><div id="vid" class="a"><svg width="330" height="186"><path d="M0 186L95 88L165 150L238 66L330 170V186Z" fill="#3f78d8"/><circle cx="262" cy="46" r="20" fill="#ffd24a"/><circle cx="165" cy="93" r="34" fill="#fff"/><path d="M154 75L184 93L154 111Z" fill="#2e5ca0"/></svg></div>${[[390,30,210,20],[390,66,180,11],[390,88,214,11],[390,110,150,11],[30,232,250,18],[30,262,310,11],[30,282,200,11]].map(b=>`<div class="a bone" style="left:${b[0]}px;top:${b[1]}px;width:${b[2]}px;height:${b[3]}px"></div>`).join('')}</div><div id="srcs" class="a">${[['Video','2160p'],['Video','1080p'],['Audio','MP3']].map((r,i)=>`<div class="a src" style="top:${12+i*56}px">${r[0]}<em style="color:${i<2?'#5696f0':'#e8aa48'}">${r[1]}</em></div>`).join('')}</div><div id="globe" class="a">${globe}</div></div><svg id="cur" class="a" width="34" height="42" viewBox="0 0 22 34"><path d="M1 1V27L7 21L11.500 31L16 29L11.700 19.300L20 19Z" fill="#fff" stroke="#10131a" stroke-width="1.800" stroke-linejoin="round"/></svg>`;
+V[1].innerHTML=`<div class="a panel">${file('MP4','holiday-1080p.mp4')}${Array.from({length:8},(_,i)=>`<div class="a lane" style="left:${28+i%4*148}px;top:${164+(i>>2)*90}px"><b>Connection ${i+1}</b><span></span><i></i></div>`).join('')}</div>`;
+V[2].innerHTML=`<div class="a panel">${file('MP4','holiday-1080p.mp4')}<div id="bad" class="a chip" style="left:0;top:0;background:#3a1c1f;border-color:#e84848;color:#ff9d9d">HTTP 403 &nbsp;Link expired</div><div id="ok" class="a chip" style="left:0;top:0;background:#22330f;border-color:${L};color:#c6ee8c">New link from your browser</div></div>`;
+V[3].innerHTML=`<div class="a panel">${file('MP4','holiday-1080p.mp4')}<div id="hash" class="a"></div><div id="match" class="a chip" style="left:28px;top:264px;background:#15352e;border-color:#38bda4;color:#8fe6d3">\u2713 &nbsp;SHA-256 matches</div></div>`;
+V[4].innerHTML=`<div class="a panel"><div id="search" class="a"><svg class="a" style="left:18px;top:11px" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9aa1b3" stroke-width="2.600" stroke-linecap="round"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/></svg><span></span></div>${LIST.map(r=>`<div class="a row"><u style="background:${r[1]}"></u>${r[0]}<em>${r[2]}</em></div>`).join('')}<div id="moon" class="a chip" style="left:22px;top:282px;background:#2a2140;border-color:#ab7df0;color:#d6c2ff"><svg style="vertical-align:-4px;margin-right:10px" width="24" height="24" viewBox="0 0 24 24" fill="#d6c2ff"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4A8.500 8.500 0 1 0 20 14.500Z"/></svg>Sleep when everything is finished</div></div>`;
+V[5].innerHTML=TH.map(c=>`<div class="a panel theme" style="height:262px;background:${c[1]};border-color:${c[3]};color:${c[4]}"><div class="a t" style="background:${c[2]}"><span class="a" style="left:22px;top:2px">${arrow(c[0])}</span>Downloads</div>${['holiday-1080p.mp4','project-assets.zip','lecture-07.mp3'].map((n,i)=>`<div class="a r" style="top:${80+i*58}px;background:${c[2]}"><u style="background:${c[0]}"></u>${n}<i style="background:${c[3]}"><s style="background:${c[0]}"></s></i></div>`).join('')}</div>`).join('')+['Windows','Linux','Mac'].map((n,i)=>`<div class="a os" style="left:${520+i*222}px">${n}</div>`).join('');
+const N=48,CW=TW/N;
+$('#strip').innerHTML=Array.from({length:S.length*4+1},(_,i)=>`<div class="a tick" style="left:${TX+i*BW/4-1}px;top:${i%4?18:10}px;height:${i%4?8:16}px"></div>`).join('')+S.map((s,i)=>`<div class="a block" style="left:${TX+i*BW+2}px;width:${BW-4}px">${s[0]}</div>`).join('')+Array.from({length:N},(_,i)=>`<div class="a cell" style="left:${TX+i*CW+1.5}px;width:${CW-3}px"><i></i></div>`).join('')+`<svg id="head" class="a" viewBox="0 0 26 165"><path d="M13 20V165" stroke="#b6ec6a" stroke-width="3.500"/><path d="M1 0H25V14L13 27L1 14Z" fill="#b6ec6a"/></svg>`;
+const blocks=$$('.block'),cells=$$('.cell i');
+const bar=(v,p,col)=>{$$('.trk i',v).forEach((e,i)=>{const q=.8+.4*rnd(i+3),f=cl(p<=.6?p*q:mix(.6*q,1,(p-.6)/.4));e.style.left=i*73+'px';e.style.width=(p>=1?73.5:71*f)+'px';e.style.background=col});$('.pc',v).textContent=Math.round(p*100)+'%'};
+const view=[
+t=>{const a=io(pr(t,.35,.5)),c1=pr(t,.85,.12),o=back(pr(t,.92,.32)),b=io(pr(t,1.3,.42)),c2=pr(t,1.78,.12),go=io(pr(t,1.95,.45));
+ put($('#srcs'),cl(o*1.5),0,mix(26,0,o),mix(.86,1,o));$('#globe').style.transform=`scale(${1-.14*Math.sin(c1*Math.PI)+.07*Math.sin(t*5)*(1-c1)})`;
+ put($('#cur'),1,mix(mix(850,1104,a),960,b),mix(mix(180,346,a),224,b),1-.16*(Math.sin(c1*Math.PI)+Math.sin(c2*Math.PI)));
+ $$('.src').forEach((e,i)=>{const on=i===1&&t>1.78;e.style.background=on?L:'#1d2028';e.style.color=on?'#10200a':'';$('em',e).style.color=on?'#10200a':i<2?'#5696f0':'#e8aa48';if(i===1)e.style.transform=`translateY(${go*150}px) scale(${1-.35*go})`,e.style.opacity=1-pr(t,2.2,.2)});},
+t=>{const p=.6*io(pr(t,.15,2.5)*.93+.04),v=V[1];bar(v,p,L);const mb=Math.round(mix(12,96,out(pr(t,.1,1.2)))+2*Math.sin(t*7));$('.st',v).textContent=mb+' MB/s';$('.st',v).style.color=L;
+ $$('.lane',v).forEach((e,i)=>{const o=back(pr(t,.1+i*.05,.35)),q=cl(p*(.8+.4*rnd(i+3)));put(e,cl(o*1.4),0,mix(22,0,o));$('span',e).textContent=Math.round(q*100)+'%';$('i',e).style.width=q*100+'%'});},
+t=>{const v=V[2],fail=t<1.15,p=t<1.35?.6:mix(.6,1,io(pr(t,1.4,1.05)));bar(v,p,fail?'#a23a3a':L);const s=$('.st',v);s.textContent=fail?'Stopped at 60%':p>=1?'Complete':'Continues, 96 MB/s';s.style.color=fail?'#ff9d9d':L;$('.pc',v).style.color=fail?'#ff9d9d':'';
+ const b=back(pr(t,.12,.3)),x=t<.75?Math.sin((t-.25)*46)*8*cl(1-(t-.25)/.45)*(t>.25):0,g=io(pr(t,.95,.25)),n=back(pr(t,1.05,.4));put($('#bad'),cl(b*1.5)*(1-g),154+x-90*g,204,mix(.8,1,b));put($('#ok'),cl(n*1.5),mix(320,142,n),204);},
+t=>{const v=V[3],H='c4f1a9d27be03856f19c0d5e7a42b8839e61d0fc25ab7748136ef20b9da5c374';bar(v,1,L);$('.st',v).textContent='Complete';$('.st',v).style.color=L;const k=Math.floor(pr(t,.3,1)*64),f=Math.floor(t*20);
+ $('#hash').innerHTML=[0,1].map(r=>{let o='';for(let i=r*32;i<r*32+32;i++)o+=i<k?`<span style="color:#eef0f5">${H[i]}</span>`:'0123456789abcdef'[Math.floor(rnd(i*3+f*17)*16)];return o}).join('\n');const m=back(pr(t,1.4,.35));put($('#match'),cl(m*1.5),0,mix(16,0,m),mix(.92,1,m));},
+t=>{const typed='zip'.slice(0,Math.floor(pr(t,.45,.42)*3.01)),s=$('#search span');s.innerHTML=typed?`${typed}<span style="color:${S[4][3]}">|</span>`:'<span style="color:#6d7486;font-weight:500">Search downloads</span>';$('#search').style.borderColor=t>.35?S[4][3]:'';
+ const k=io(pr(t,.9,.35));let hit=0;$$('#stage .row').forEach((e,i)=>{const z=LIST[i][0].endsWith('zip'),a=out(pr(t,i*.05,.3)),to=z?90+62*hit++:0;put(e,z?a:a*(1-pr(t,.85,.25)),0,mix(90+i*60,z?to:90+i*60,k)+mix(16,0,a));const on=z&&t>1.35+.15*(hit-1);e.style.borderColor=on?S[4][3]:'transparent';e.style.background=on?'#2a2140':''});
+ const m=back(pr(t,1.75,.35));put($('#moon'),cl(m*1.5),0,mix(18,0,m));},
+t=>{$$('.theme').forEach((e,i)=>{const w=i?io(pr(t,.45+(i-1)*.52,.4)):1;put(e,i&&w<=0?0:1);e.style.clipPath=i?`inset(0 ${100-100*w}% 0 0)`:'';$$('i s',e).forEach((s,j)=>s.style.width=cl([.55,.8,.35][j]+t*.13)*100+'%')});$$('.os').forEach((e,i)=>{const a=back(pr(t,.35+i*.14,.35));put(e,cl(a*1.5),0,mix(24,0,a))});}];
+window.END=END;window.ready=async()=>{await document.fonts.ready;await Promise.all($$('img').map(i=>i.decode()))};
+window.draw=t=>{t=((t%END)+END)%END;
+ // home: the first and the last picture are the same
+ const gone=io(pr(t,T0-.35,.35)),again=out(pr(t,T1+.12,.45)),h=t<T0?1-gone:t>T1?again:0;put($('#home'),h,0,t<T0?-30*gone:mix(30,0,again));
+ S.forEach((s,i)=>{const u=t-T0-i*D,on=u>=0&&u<D;CH[i].style.visibility=on?'visible':'hidden';if(!on){$$('*',CH[i]).forEach(e=>e.style.visibility='');return}
+  const z=io(pr(u,D-.25,.25)),a=out(pr(u,.02,.4)),b=out(pr(u,.15,.4));$('.word b',CH[i]).style.transform=`translateY(${mix(118,0,a)-118*z}px)`;$('.under',CH[i]).style.width=72*b*(1-z)+'px';put($('.sub',CH[i]),b*(1-z));
+  // the file stays in place from Speed up to Verify
+  const keepIn=i===2||i===3,keepOut=i===1||i===2,p=out(pr(u,0,.42));put(V[i],(keepIn?1:cl(p*1.6))*(keepOut?1:1-z),0,(keepIn?0:mix(46,0,p))-(keepOut?0:26*z));view[i](u)});
+ const home=io(pr(t,T1+.1,1.1)),k=t<T0?0:t<T1?(t-T0)/(T1-T0):1-home;
+ blocks.forEach((e,i)=>{const on=t>=T0+i*D&&(t<T1?true:k*S.length>i+.02),now=t>=T0+i*D&&t<T0+(i+1)*D;e.style.background=on?S[i][2]:'#1d2028';e.style.borderColor=now?S[i][3]:on?S[i][2]:'#282c37';e.style.color=on?'#fff':'#6d7486'});
+ cells.forEach((e,i)=>e.style.width=cl(k*N-i)*100+'%');$('#head').style.transform=`translateX(${TX-13+k*TW}px)`};
+draw(+(new URLSearchParams(location.search).get('t')||0));
+if(location.search==='?play'){const s=performance.now();(function f(){draw((performance.now()-s)/1000);requestAnimationFrame(f)})()}
+</script>

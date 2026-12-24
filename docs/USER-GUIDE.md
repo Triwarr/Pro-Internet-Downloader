@@ -1,6 +1,11 @@
-# Pro Internet Manager user guide
+<p align="center"><img src="header/icon.png" width="96" alt=""></p>
 
-For version 0.5.0 on Windows, Linux and Mac.
+<h1 align="center">Pro Internet Manager user guide</h1>
+
+<p align="center">For version 0.5.0 on Windows, Linux and Mac.</p>
+
+**New here?** Install the [browser extension](#browser-extension), open a page with a file or video, and click the
+globe. That is all you need for a first download. Something not clear? Look at the [questions](#questions-and-answers).
 
 - [Add downloads](#add-downloads)
 - [Browser extension](#browser-extension)
@@ -12,6 +17,7 @@ For version 0.5.0 on Windows, Linux and Mac.
 - [Updates](#updates)
 - [Where files are](#where-files-are)
 - [When something goes wrong](#when-something-goes-wrong)
+- [Questions and answers](#questions-and-answers)
 
 ## Add downloads
 
@@ -23,6 +29,8 @@ If a file with the same name exists, the new one is called `name (2).zip`. An ex
 
 ## Browser extension
 
+![Options, Browser bridge tab, with the steps for each browser](screenshots/options-browser-bridge.png)
+
 With the extension you send downloads straight from the browser, together with your login for that site.
 
 - **Firefox, Zen, LibreWolf, Floorp:** install [Pro Internet Manager Bridge](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/).
@@ -32,6 +40,8 @@ With the extension you send downloads straight from the browser, together with y
 Right-click a link and choose **Download with Pro Internet Manager**, or click the globe that appears on pages with video or audio.
 
 ## Work with the list
+
+![Two downloads selected, with the buttons for the selection above the list](screenshots/selection.png)
 
 | To do this | Do this |
 | --- | --- |
@@ -46,6 +56,8 @@ Streams (HLS, DASH) cannot continue halfway: after a pause they start again.
 
 ## When a link has expired
 
+![The window for a new download address](screenshots/refresh-address.png)
+
 Many sites give links that only work for a short time. The download then stops with HTTP 401, 403 or 410.
 
 1. Click **Refresh address** in the download window, or the link icon in the list.
@@ -56,12 +68,16 @@ If it is another file, your download is left alone and the new link is added as 
 
 ## Check a download (SHA-256)
 
+![The window with the calculated and the expected checksum](screenshots/checksum.png)
+
 Many sites show a checksum next to a download. Click **Checksum** in the download window and paste it.
 
 - During the download: it is compared as soon as the file is complete.
 - Afterwards: the app calculates the checksum, and you can also copy it.
 
 ## Sleep or shut down when everything is finished
+
+![Options, Scheduler tab](screenshots/options-scheduler.png)
 
 **Downloads > When the queue finishes**, or **Options > Scheduler**. A countdown of 30 seconds appears first, and you can cancel it. The choice is used once and is not saved. If you pause the last download yourself, nothing happens.
 
@@ -100,3 +116,68 @@ Unfinished parts are in a hidden folder `.pim` in your download folder. It disap
 - **YouTube errors:** **Options > Streams > Update yt-dlp now** often helps.
 
 Still stuck? [Open an issue](https://github.com/Triwarr/Pro-Internet-Manager/issues) and add the last lines of the log.
+
+## Questions and answers
+
+<details>
+<summary><b>Is it free?</b></summary>
+
+Yes. It is free software under the GNU GPL v3, without an account, ads or a paid version.
+
+</details>
+
+<details>
+<summary><b>I closed the window. Where is the app?</b></summary>
+
+It keeps running in the system tray, or in the menu bar on a Mac. Click the icon to open it again. To quit, choose **Exit** there.
+
+</details>
+
+<details>
+<summary><b>Can I close the window of a download?</b></summary>
+
+Yes, the download goes on. Double-click it in the list to open the window again. **Options > General** can switch these windows off.
+
+</details>
+
+<details>
+<summary><b>Why does a download use only one connection?</b></summary>
+
+The server decides: some servers don't allow more than one connection, or don't tell how large the file is. Such a download may also start again after a pause.
+
+</details>
+
+<details>
+<summary><b>Can I move an unfinished download to another computer?</b></summary>
+
+No. Copy the link and start it there.
+
+</details>
+
+<details>
+<summary><b>Can I download a film from Netflix or another streaming service?</b></summary>
+
+No. Those videos are protected (DRM), and the app doesn't remove protection.
+
+</details>
+
+<details>
+<summary><b>Windows or macOS warns me about the app. Is that normal?</b></summary>
+
+Yes. The app isn't signed with a paid certificate. The [main page](../README.md#download) shows what to click, and how to check that you have the real file.
+
+</details>
+
+<details>
+<summary><b>Is there a Safari extension?</b></summary>
+
+No. On a Mac you can use Firefox, Zen, Chrome, Edge or Brave, or paste links in the app.
+
+</details>
+
+<details>
+<summary><b>What does the app send over the internet?</b></summary>
+
+Only what it needs: the downloads themselves, a question to GitHub for the newest version, and updates of yt-dlp. **Options > Streams** can switch the updates of yt-dlp off.
+
+</details>
