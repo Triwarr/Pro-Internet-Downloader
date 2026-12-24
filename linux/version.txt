@@ -1,5 +1,5 @@
-version=0.4.0
-file=ProInternetManager-0.4.0-linux-x86_64.tar.gz
+version=0.5.0
+file=ProInternetManager-0.5.0-linux-x86_64.tar.gz
 type=full
-size=169056676
-sha256=8910e15290369679cfae2e4ce3014c001eb85b6a2ee99104ceaca9ac79ac5930
+size=169197023
+sha256=b8c14dcb0d7bd8d0efce300d9aa607967096c0fb0aaad358b45556ea2d498f81
