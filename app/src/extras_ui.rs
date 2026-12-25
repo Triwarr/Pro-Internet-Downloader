@@ -741,12 +741,13 @@ impl App {
             ui.add_space(4.0);
             for (level, text) in results {
                 let (mark, color) = match level {
-                    0 => ("\u{2714}", OK()),
-                    1 => ("!", WARN()),
-                    _ => ("\u{2716}", ERR()),
+                    0 => (Icon::Check, OK()),
+                    1 => (Icon::Alert, WARN()),
+                    _ => (Icon::Close, ERR()),
                 };
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(mark).size(12.0).family(semibold()).color(color));
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
+                    icon(ui.painter(), mark, rect, color);
                     ui.label(RichText::new(text).size(12.0).color(if level == 2 { ERR() } else { TEXT() }));
                 });
             }

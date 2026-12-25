@@ -145,8 +145,8 @@ pub(crate) fn section(ui: &mut egui::Ui, job: &Job) {
         }
         let (text, color) = match (parse_expected(&expected), &state) {
             (Expected::Wrong(reason), _) => (reason.to_string(), WARN()),
-            (Expected::Hash(want), Hash::Ready(hash)) if want == *hash => ("\u{2714} The checksum matches. The file is complete and unchanged.".into(), OK()),
-            (Expected::Hash(_), Hash::Ready(_)) => ("\u{2716} The checksum does not match. Do not use this file; download it again.".into(), ERR()),
+            (Expected::Hash(want), Hash::Ready(hash)) if want == *hash => ("The checksum matches. The file is complete and unchanged.".into(), OK()),
+            (Expected::Hash(_), Hash::Ready(_)) => ("The checksum does not match. Do not use this file; download it again.".into(), ERR()),
             (Expected::Hash(_), _) if !finished => ("Compared as soon as the download is finished.".into(), DIM()),
             _ => return,
         };

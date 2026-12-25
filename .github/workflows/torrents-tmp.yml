@@ -40,3 +40,17 @@ jobs:
           open "magnet:?xt=urn:btih:00000000000000000000000000000000000000bb&dn=second"; sleep 4
           printf 'x' > "$RUNNER_TEMP/third.torrent"; open -a "$A" "$RUNNER_TEMP/third.torrent"; sleep 4
           tail -25 "$LOG"; grep -q "Torrent: first" "$LOG"; grep -q "Torrent: second" "$LOG"; grep -q "Torrent: third" "$LOG"
+  shots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app, prefix-key: torrents }
+      - run: cargo build --release --locked --manifest-path app/Cargo.toml
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force D:\Downloads\Films, "D:\Downloads\Work 2026" | Out-Null
+          foreach ($f in @{'holiday-1080p.mp4'=48MB;'project-assets-final.zip'=22MB;'lecture-week-07.mp3'=9MB;'annual-report-2026.pdf'=4MB;'photo 1.jpg'=3MB;'photo 2.jpg'=3MB;'photo 10.jpg'=2MB;'notes.txt'=2KB}.GetEnumerator()) { $s = [IO.File]::Create("D:\Downloads\$($f.Key)"); $s.SetLength($f.Value); $s.Close() }
+          tests/screenshots_windows.ps1 -Exe (Resolve-Path app/target/release/rust-download-manager.exe) -Out C:\shots
+          foreach ($p in Get-ChildItem C:\shots\*.png) { $n = $p.BaseName; $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)); for ($i = 0; $i -lt $t.Length; $i += 60000) { "PIC $n $($t.Substring($i, [Math]::Min(60000, $t.Length - $i)))" } }

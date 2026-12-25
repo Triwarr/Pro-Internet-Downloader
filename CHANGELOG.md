@@ -2,6 +2,21 @@
 
 What changed in every version of Pro Internet Manager. The app shows this too: **Help > Changelog**.
 
+## 0.6.0 — 2026-12-25
+
+**Torrents and magnet links, and a file browser in the app** (Windows, Linux and Mac)
+
+- New: torrents. The tab "Torrents" next to "Downloads" has its own list, with peers and the speed down and up. Paste a magnet link, open or drop a .torrent file, or let your browser open magnet links with this app (Options > Torrents).
+- Choose which files of a torrent you want, before the download or later on. Files you did not choose are not left behind on the disk.
+- Uploading stops when a torrent is finished. Options > Torrents can keep sharing up to a ratio, limit the upload speed, or never upload. On Linux and Mac torrents can be tied to one network connection, for example a VPN.
+- Right-click a torrent for all actions: check files again, ask for peers again, share, choose files, copy the magnet link or info hash, save the torrent file, move in the list.
+- New: a file browser in the app (View > File browser). It opens, renames and deletes files, and chooses folders, also on a Linux without a desktop environment. Options > General can switch back to the window of the system.
+- Remove can also delete the downloaded files, when you tick that box.
+- The right-click menu of normal downloads can now move them in the list, open the file and copy the name or folder.
+- Browser extension 0.3.6: "Download with Pro Internet Manager" also works on magnet links.
+- Links on the command line are passed on to the copy that is already running.
+- Fixed: check marks were drawn as coloured emoji on Windows.
+
 ## 0.5.0 — 2026-12-24
 
 **Safer downloads, expired links, search, SHA-256 and signed updates** (Windows, Linux and Mac)

@@ -687,7 +687,7 @@ impl App {
                     }
                     if self.after_queue() != crate::power::After::Nothing {
                         ui.add_space(14.0);
-                        let text = RichText::new(format!("When finished: {}  \u{2716}", self.after_queue().label().to_lowercase())).size(12.0).family(semibold()).color(WARN());
+                        let text = RichText::new(format!("When finished: {}  \u{00d7}", self.after_queue().label().to_lowercase())).size(12.0).family(semibold()).color(WARN());
                         if ui.add(egui::Button::new(text).frame(false)).on_hover_text("Click to turn this off").clicked() {
                             self.set_after_queue(crate::power::After::Nothing);
                         }
