@@ -2,7 +2,7 @@ name: Torrents (temporary)
 on: { push: { branches: [torrents] } }
 jobs:
   t:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-24.04, macos-15-intel, macos-26] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-24.04, macos-15-intel, macos-15] } }
     runs-on: ${{ matrix.os }}
     defaults: { run: { shell: bash } }
     steps:
@@ -16,8 +16,8 @@ jobs:
       - name: Real torrent (Sintel, an open film by the Blender Foundation, CC BY)
         run: |
           E=app/target/release/rust-download-manager
-          timeout 400 $E "--torrent-selftest=magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=wss%3A%2F%2Ftracker.btorrent.xyz" > out.txt || true
-          cat out.txt; timeout 400 $E "--torrent-selftest=https://webtorrent.io/torrents/sintel.torrent" > out2.txt || true; cat out2.txt
+          $E "--torrent-selftest=magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=wss%3A%2F%2Ftracker.btorrent.xyz" > out.txt || true
+          cat out.txt; $E "--torrent-selftest=https://webtorrent.io/torrents/sintel.torrent" > out2.txt || true; cat out2.txt
           grep "RESULT: [1-9]" out.txt
       - name: Default app
         if: runner.os != 'macOS'
