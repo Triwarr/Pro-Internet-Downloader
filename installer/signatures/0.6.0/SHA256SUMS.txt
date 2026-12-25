@@ -1,0 +1,10 @@
+a1805fa388fe95229bb12f06b3464fbfe6eecba60321b7711d73371b4c592c9e  ProInternetManager-0.6.0-Setup.exe
+e181444eca6be7f97838c126cd3857001501c36af815e70bad2fafa8742b3d59  ProInternetManager-0.6.0-full.zip
+ff84120efd3beb01ea7ca65e6c5983c58eaf2727ab03cfbb17f27729d9d2d305  ProInternetManager-0.6.0-linux-x86_64-update.zip
+f7c93d9f0a2edde7fda95e032d284c7efbdefe2122d681efcaa4e63c55b9fda2  ProInternetManager-0.6.0-linux-x86_64.tar.gz
+830ad8042208efa81f0966eba5228da0de7d6118b42e387656691896aab8071e  ProInternetManager-0.6.0-macos-apple-silicon-update.zip
+91d8843c0a40d5164d4bfd16d01dc2f20e7a23621fdef3fb21edbf853784212d  ProInternetManager-0.6.0-macos-apple-silicon.dmg
+58f956fb74be9bea9f7bb1b07c6a69f8cf114d2c6db5f1ed4f9f49301480cadd  ProInternetManager-0.6.0-macos-intel-update.zip
+9bcd3d57ba67ef7ba5a0253e2405a110c1d6c368e3a6fd6e9ac845619f3933d7  ProInternetManager-0.6.0-macos-intel.dmg
+06aed76ac5ad6e7c9d5b620b557a8a447fd51dc42bc80d10418c51788e27294a  ProInternetManager-0.6.0-patch.zip
+3dc95c24b4c85521770774fe077d230589b9d7e74e7cd11a74fe3d96016824bc  ProInternetManager-0.6.0-portable.zip
