@@ -201,11 +201,13 @@ async function notify(title, message) {
 }
 
 async function send(url, tab, quality) {
-  if (!/^https?:\/\//i.test(url)) {
-    throw new Error("Only http(s) URLs are supported");
+  // 0.3.6: magnet links too (app 0.6.0 or newer).
+  const magnet = /^magnet:\?/i.test(url);
+  if (!magnet && !/^https?:\/\//i.test(url)) {
+    throw new Error("Only http(s) and magnet links are supported");
   }
   const settings = await getSettings();
-  const headers = await headersFor(url, tab);
+  const headers = magnet ? {} : await headersFor(url, tab);
   const payload = { url, headers };
   if (Number.isFinite(Number(quality)) && quality) payload.quality = Number(quality);
   const response = await fetch("http://127.0.0.1:" + settings.apiPort + "/add", {

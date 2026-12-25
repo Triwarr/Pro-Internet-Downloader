@@ -1,0 +1,42 @@
+name: Torrents (temporary)
+on: { push: { branches: [torrents] } }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-24.04, macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libxkbcommon-dev libwayland-dev libdbus-1-dev xdg-utils desktop-file-utils
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app, prefix-key: torrents }
+      - run: cd app && cargo test --release --locked && cargo build --release --locked
+      - name: Real torrent (Sintel, an open film by the Blender Foundation, CC BY)
+        run: |
+          E=app/target/release/rust-download-manager
+          timeout 400 $E "--torrent-selftest=magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=wss%3A%2F%2Ftracker.btorrent.xyz" > out.txt || true
+          cat out.txt; timeout 400 $E "--torrent-selftest=https://webtorrent.io/torrents/sintel.torrent" > out2.txt || true; cat out2.txt
+          grep "RESULT: [1-9]" out.txt
+      - name: Default app
+        if: runner.os != 'macOS'
+        run: |
+          E=app/target/release/rust-download-manager
+          $E --make-default > out.txt; cat out.txt
+          if [ "$RUNNER_OS" = Linux ]; then xdg-mime query default x-scheme-handler/magnet; cat ~/.local/share/applications/pro-internet-manager.desktop; desktop-file-validate ~/.local/share/applications/pro-internet-manager.desktop
+          else reg query 'HKCU\Software\Classes\magnet\shell\open\command' //ve; reg query 'HKCU\Software\Classes\.torrent' //ve; fi
+      - name: Links on a Mac
+        if: runner.os == 'macOS'
+        run: |
+          A="$RUNNER_TEMP/Pro Internet Manager.app"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
+          cp app/target/release/rust-download-manager "$A/Contents/MacOS/pro-internet-manager"
+          sed "s/{VERSION}/0.6.0/g" macos/Info.plist > "$A/Contents/Info.plist"; plutil -lint "$A/Contents/Info.plist"; codesign -s - "$A"
+          sudo cp -R "$A" /Applications/; A="/Applications/Pro Internet Manager.app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$A"
+          LOG="$HOME/Library/Application Support/Pro Internet Manager/logs/pim.log"
+          "$A/Contents/MacOS/pro-internet-manager" --make-default || true
+          open "magnet:?xt=urn:btih:00000000000000000000000000000000000000aa&dn=first"; sleep 15
+          open "magnet:?xt=urn:btih:00000000000000000000000000000000000000bb&dn=second"; sleep 4
+          printf 'x' > "$RUNNER_TEMP/third.torrent"; open -a "$A" "$RUNNER_TEMP/third.torrent"; sleep 4
+          tail -25 "$LOG"; grep -q "Torrent: first" "$LOG"; grep -q "Torrent: second" "$LOG"; grep -q "Torrent: third" "$LOG"

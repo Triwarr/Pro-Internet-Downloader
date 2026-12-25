@@ -43,8 +43,10 @@ macro_rules! bin_dir {
 }
 
 mod autostart;
+mod default_app;
 mod download;
 mod extras_ui;
+mod files_ui;
 mod import_ui;
 mod paths;
 mod pimlog;
@@ -54,6 +56,8 @@ mod progress_ui;
 mod queue;
 mod refresh;
 mod theme;
+mod torrent_ui;
+mod torrents;
 #[cfg(windows)]
 mod tray;
 #[cfg(target_os = "linux")]
@@ -131,6 +135,8 @@ struct Job {
     expected: Arc<Mutex<String>>,
     /// 0.5.0: name of the folder with the parts, the same after a restart.
     uuid: String,
+    /// 0.6.0: the torrent, for a torrent or magnet link.
+    torrent: Option<Arc<torrents::Torrent>>,
 }
 
 /// 0.3.0: one connection of a download: its byte range and live state.
@@ -195,6 +201,7 @@ impl Job {
             hash: Default::default(),
             expected: Default::default(),
             uuid: download::new_uuid(),
+            torrent: None,
         }
     }
 
@@ -226,7 +233,7 @@ impl Job {
 
     /// "Refresh download address" is possible (yt-dlp finds the real address itself every time).
     pub(crate) fn can_refresh(&self) -> bool {
-        !self.ytdlp && matches!(self.status(), Status::Paused | Status::Error | Status::Queued)
+        !self.ytdlp && self.torrent.is_none() && matches!(self.status(), Status::Paused | Status::Error | Status::Queued)
     }
 
     /// Remembers a refusal of the link and returns the error text.
@@ -304,8 +311,8 @@ impl Job {
     }
 
     fn speed(&self) -> f64 {
-        if self.ytdlp {
-            // yt-dlp reports its own (smoothed) speed; 0 while starting or merging.
+        if self.ytdlp || self.torrent.is_some() {
+            // yt-dlp and the torrent engine report their own (smoothed) speed; 0 while starting or merging.
             return self.ext_speed.load(Ordering::Relaxed) as f64;
         }
         let mut sample = self.sample.lock().unwrap_or_else(|e| e.into_inner());
@@ -395,7 +402,9 @@ fn human_time(seconds: u64) -> String {
 /// 0.2.2: one short line for the row (the complete yt-dlp / ffmpeg / HTTP text stays in pim.log).
 fn short_reason(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    let known: [(&[&str], &str); 20] = [
+    let known: [(&[&str], &str); 22] = [
+        (&["network connection \""], "The chosen network (VPN) is not available"),
+        (&["already in the list"], "This torrent is already in the list"),
         (&["sign in to confirm", "confirm you\u{2019}re not a bot", "confirm you're not a bot"], "YouTube asks to sign in (cookies needed)"),
         (&["private video"], "Private video"),
         (&["video unavailable", "this video is not available"], "Video unavailable"),
@@ -479,7 +488,7 @@ fn start(job: &Job) {
     pimlog::info(format!(
         "Download start: '{}' kind={} url={} connections={} quality={} headers=[{}]",
         job.name,
-        if job.ytdlp { "yt-dlp" } else if job.stream { "ffmpeg-stream" } else { "http" },
+        if job.torrent.is_some() { "torrent" } else if job.ytdlp { "yt-dlp" } else if job.stream { "ffmpeg-stream" } else { "http" },
         pimlog::short_url(&job.url),
         job.connections,
         job.quality.map(|q| q.to_string()).unwrap_or_else(|| "best".into()),
@@ -506,7 +515,7 @@ fn start(job: &Job) {
         job.set_error(String::new());
         job.change_status(|now| now != Status::Done, Status::Downloading);
         let started = Instant::now();
-        let result = if job.stream { stream_download(&job) } else { http_download(&job) };
+        let result = if job.torrent.is_some() { torrents::run(&job) } else if job.stream { stream_download(&job) } else { http_download(&job) };
         drop(guard);
         ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
         match result {
@@ -1127,6 +1136,11 @@ struct Config {
     speed_limit: Option<u64>,
     #[serde(default)]
     host_limit: Option<u64>,
+    /// 0.6.0
+    #[serde(default)]
+    torrents: Option<torrents::Settings>,
+    #[serde(default)]
+    own_file_browser: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1136,6 +1150,14 @@ enum Filter {
     Finished,
     Errors,
     Streams,
+    Sharing,
+}
+
+/// 0.6.0: the two lists in the main window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Downloads,
+    Torrents,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1145,6 +1167,7 @@ enum SettingsTab {
     Connection,
     Scheduler,
     Streams,
+    Torrents,
     Firefox,
     About,
 }
@@ -1164,6 +1187,10 @@ struct App {
     theme_kind: ThemeKind,
     status: String,
     filter: Filter,
+    /// 0.6.0
+    tab: Tab,
+    torrent_ui: torrent_ui::State,
+    browser: files_ui::Browser,
     settings_open: bool,
     settings_tab: SettingsTab,
     api_rx: Receiver<Incoming>,
@@ -1452,9 +1479,12 @@ fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
             respond(&mut stream, 400, "{\"ok\":false,\"error\":\"url required\"}", &origin, "application/json");
             return;
         };
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        // A .torrent file on this computer: only from a second copy of this app, never from a browser.
+        let local_file = origin.is_none() && url.to_ascii_lowercase().ends_with(".torrent") && Path::new(url).is_absolute();
+        let magnet = url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?"));
+        if !(url.starts_with("http://") || url.starts_with("https://") || magnet || local_file) {
             pimlog::warn(format!("API /add: not an http(s) url (400): {}", pimlog::short_url(url)));
-            respond(&mut stream, 400, "{\"ok\":false,\"error\":\"http(s) only\"}", &origin, "application/json");
+            respond(&mut stream, 400, "{\"ok\":false,\"error\":\"http(s) or magnet only\"}", &origin, "application/json");
             return;
         }
         let mut forwarded = Vec::new();
@@ -1525,6 +1555,7 @@ impl App {
             .map(PathBuf::from)
             .or_else(platform::default_download_dir)
             .unwrap_or_else(|| PathBuf::from("."));
+        torrents::set_settings(config.torrents.unwrap_or_default());
         let (api_tx, api_rx) = mpsc::channel();
         if api {
             start_api(api_tx);
@@ -1546,6 +1577,9 @@ impl App {
             theme_kind: config.theme.unwrap_or_default(),
             status: String::new(),
             filter: Filter::All,
+            tab: Tab::Downloads,
+            torrent_ui: Default::default(),
+            browser: files_ui::Browser::new(config.own_file_browser.unwrap_or(cfg!(target_os = "linux"))),
             settings_open: false,
             settings_tab: SettingsTab::General,
             api_rx,
@@ -1609,6 +1643,8 @@ impl App {
             complete_window: Some(self.complete_window),
             speed_limit: Some(self.speed_limit),
             host_limit: Some(self.host_limit),
+            torrents: Some(torrents::settings()),
+            own_file_browser: Some(self.browser.own),
         };
         if let Ok(path) = config_path() {
             if let Some(parent) = path.parent() {
@@ -1628,8 +1664,12 @@ impl App {
     }
 
     fn add_url(&mut self, url: String, headers: Vec<(String, String)>, quality: Option<u32>) -> bool {
+        if let Some(source) = torrents::Source::of(&url, headers.clone()) {
+            self.add_torrent(source);
+            return true;
+        }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
-            self.status = "Enter a valid http(s) URL.".into();
+            self.status = "Enter a valid http(s) or magnet link.".into();
             pimlog::warn(format!("Add refused: not a valid http(s) URL: {}", pimlog::short_url(&url)));
             return false;
         }
@@ -1706,21 +1746,17 @@ impl App {
     }
 
     fn schedule(&mut self) {
-        let active = self.jobs.iter().filter(|j| j.status() == Status::Downloading).count();
-        let mut slots = self.max_active.saturating_sub(active);
-        for job in &self.jobs {
-            if slots == 0 {
-                break;
-            }
-            if job.status() == Status::Queued {
-                start(job);
-                slots -= 1;
-            }
+        // 0.6.0: torrents have their own places, so a slow one never holds up the other downloads.
+        for torrents in [false, true] {
+            let mine = || self.jobs.iter().filter(move |j| j.torrent.is_some() == torrents);
+            let slots = self.max_active.saturating_sub(mine().filter(|j| j.status() == Status::Downloading).count());
+            mine().filter(|j| j.status() == Status::Queued).take(slots).for_each(start);
         }
     }
 
-    /// Removes downloads from the list, with their unfinished part files.
-    fn remove(&mut self, ids: &[u64]) {
+    /// Removes downloads from the list, with their unfinished part files. `delete_files`: also
+    /// the finished files (the user has asked for it).
+    fn remove(&mut self, ids: &[u64], delete_files: bool) {
         for job in self.jobs.iter().filter(|j| ids.contains(&j.id)) {
             job.stop();
             pimlog::info(format!("Removed from the list: {}", job.name));
@@ -1728,7 +1764,11 @@ impl App {
             let job = job.clone();
             thread::spawn(move || {
                 let _run = job.run.lock().unwrap_or_else(|e| e.into_inner());
+                torrents::forget(&job);
                 download::discard(&job);
+                if delete_files {
+                    torrents::delete_files(&job);
+                }
             });
         }
         self.jobs.retain(|j| !ids.contains(&j.id));
@@ -1737,11 +1777,12 @@ impl App {
     /// Resumes or retries several downloads: at most "maximum active downloads" at once, the
     /// others wait in the queue.
     fn resume_many(&mut self, ids: &[u64]) {
-        let active = self.jobs.iter().filter(|j| j.status() == Status::Downloading).count();
-        let mut slots = if self.auto_start { self.max_active.saturating_sub(active) } else { usize::MAX };
+        let active = |torrents: bool| self.jobs.iter().filter(|j| j.torrent.is_some() == torrents && j.status() == Status::Downloading).count();
+        let mut free = [false, true].map(|t| if self.auto_start { self.max_active.saturating_sub(active(t)) } else { usize::MAX });
         for job in self.jobs.iter().filter(|j| ids.contains(&j.id) && matches!(j.status(), Status::Paused | Status::Error | Status::Queued)) {
-            if slots > 0 {
-                slots -= 1;
+            let slots = &mut free[job.torrent.is_some() as usize];
+            if *slots > 0 {
+                *slots -= 1;
                 start(job);
             } else {
                 job.set_error(String::new());
@@ -1843,6 +1884,16 @@ fn main() -> eframe::Result {
         ));
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
+    // 0.6.0: the button in Options > Torrents, from the command line.
+    if args.iter().any(|a| a == "--make-default") {
+        let result = default_app::register();
+        println!("{result:?}");
+        std::process::exit(result.is_err() as i32);
+    }
+    // `--torrent-selftest=<magnet link, address or file>`: a real torrent, at most 25 MB, in a temporary folder.
+    if let Some(link) = args.iter().find_map(|a| a.strip_prefix("--torrent-selftest=")) {
+        std::process::exit(torrents::selftest(link).map_err(|e| println!("RESULT: failed: {e}")).is_err() as i32);
+    }
     if args.iter().any(|a| a == "--log-selftest") {
         log_selftest();
         return Ok(());
@@ -1889,7 +1940,9 @@ fn main() -> eframe::Result {
     autostart::set_demo(demo);
     autostart::set_start_minimized(!demo && args.iter().any(|a| a == "--minimized"));
     // Single instance (not for --demo previews): a second start shows the running window.
+    let links: Vec<String> = args.iter().filter(|a| !a.starts_with("--")).map(|a| default_app::absolute(a)).collect();
     if !demo && !tray::acquire_single_instance() {
+        links.iter().for_each(|link| default_app::hand_over(link));
         return Ok(());
     }
     let mut app = if demo { App::build(false) } else { App::new() };
@@ -1922,6 +1975,7 @@ fn main() -> eframe::Result {
                 "connection" => SettingsTab::Connection,
                 "scheduler" => SettingsTab::Scheduler,
                 "streams" => SettingsTab::Streams,
+                "torrents" => SettingsTab::Torrents,
                 "firefox" => SettingsTab::Firefox,
                 "about" => SettingsTab::About,
                 _ => SettingsTab::General,
@@ -1966,6 +2020,8 @@ fn main() -> eframe::Result {
         if let Some(text) = args.iter().find_map(|a| a.strip_prefix("--search=")) {
             app.search = text.to_string();
         }
+        // Preview (0.6.0): `--torrents` shows that list, `--demo-torrent=add|window`, `--demo-files`.
+        app.demo_torrents(&args);
         app.progress.quiet = !args.iter().any(|a| a == "--demo-progress");
         if args.iter().any(|a| a == "--after-queue=sleep") {
             app.set_after_queue(power::After::Sleep);
@@ -2016,13 +2072,16 @@ fn main() -> eframe::Result {
             Some("shutdown") => app.set_after_queue(power::After::ShutDown),
             _ => {}
         }
-        if let Some(url) = args.iter().find(|a| !a.starts_with("--")).cloned() {
-            app.url = url;
-            app.add();
+        for link in links {
+            app.add_url(link, Vec::new(), None);
         }
     }
     // 0.2.2: read the yt-dlp version and (not in --demo) update yt-dlp at most once per 24 h.
     ytdlp_update::startup(demo);
+    #[cfg(target_os = "macos")]
+    if !demo {
+        tray::listen_for_links();
+    }
     let theme = theme::get(app.theme_kind);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -2049,6 +2108,7 @@ fn main() -> eframe::Result {
         }),
     );
     tray::shutdown();
+    torrents::shutdown();
     match &result {
         Ok(()) => pimlog::info("Pro Internet Manager closed."),
         Err(error) => pimlog::error(format!("Window could not be created / closed with an error: {error}")),

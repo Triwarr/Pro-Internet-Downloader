@@ -54,6 +54,108 @@ define_class!(
     unsafe impl NSObjectProtocol for ReopenHandler {}
 );
 
+/// 0.6.0: magnet links and .torrent files that macOS hands to this app.
+static LINKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PimLinkHandler"]
+    struct LinkHandler;
+
+    impl LinkHandler {
+        /// The handlers must be set at this moment: later than AppKit sets its own, and before
+        /// the event that started the app arrives.
+        #[unsafe(method(willFinishLaunching:))]
+        fn will_finish_launching(&self, _notification: &AnyObject) {
+            let class = |c: &[u8; 4]| u32::from_be_bytes(*c);
+            unsafe {
+                let manager: Retained<AnyObject> = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+                let _: () = msg_send![&*manager, setEventHandler: self, andSelector: sel!(handleLink:withReplyEvent:), forEventClass: class(b"GURL"), andEventID: class(b"GURL")];
+                let _: () = msg_send![&*manager, setEventHandler: self, andSelector: sel!(handleFiles:withReplyEvent:), forEventClass: class(b"aevt"), andEventID: class(b"odoc")];
+            }
+        }
+
+        #[unsafe(method(handleLink:withReplyEvent:))]
+        fn handle_link(&self, event: &AnyObject, _reply: &AnyObject) {
+            unsafe {
+                let direct: Option<Retained<AnyObject>> = msg_send![event, paramDescriptorForKeyword: u32::from_be_bytes(*b"----")];
+                let text: Option<Retained<AnyObject>> = direct.and_then(|d| msg_send![&*d, stringValue]);
+                if let Some(link) = text.and_then(|t| rust_string(&t)) {
+                    opened(link);
+                }
+            }
+        }
+
+        #[unsafe(method(handleFiles:withReplyEvent:))]
+        fn handle_files(&self, event: &AnyObject, _reply: &AnyObject) {
+            unsafe {
+                let direct: Option<Retained<AnyObject>> = msg_send![event, paramDescriptorForKeyword: u32::from_be_bytes(*b"----")];
+                let Some(list) = direct else { return };
+                let count: isize = msg_send![&*list, numberOfItems];
+                for i in 1..=count {
+                    let item: Option<Retained<AnyObject>> = msg_send![&*list, descriptorAtIndex: i];
+                    let url: Option<Retained<AnyObject>> = item.and_then(|d| msg_send![&*d, fileURLValue]);
+                    let path: Option<Retained<AnyObject>> = url.and_then(|u| msg_send![&*u, path]);
+                    if let Some(path) = path.and_then(|p| rust_string(&p)) {
+                        opened(path);
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for LinkHandler {}
+);
+
+/// Text of an NSString.
+unsafe fn rust_string(text: &AnyObject) -> Option<String> {
+    let bytes: *const std::ffi::c_char = unsafe { msg_send![text, UTF8String] };
+    (!bytes.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(bytes) }.to_string_lossy().into_owned())
+}
+
+fn opened(link: String) {
+    LINKS.lock().unwrap_or_else(|e| e.into_inner()).push(link);
+    show_main();
+}
+
+pub fn take_links() -> Vec<String> {
+    std::mem::take(&mut *LINKS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Called before the window is made.
+pub fn listen_for_links() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let this = LinkHandler::alloc(mtm).set_ivars(());
+    unsafe {
+        let this: Retained<LinkHandler> = msg_send![super(this), init];
+        let center: Retained<AnyObject> = msg_send![class!(NSNotificationCenter), defaultCenter];
+        let name = objc2_app_kit::NSApplicationWillFinishLaunchingNotification;
+        let _: () = msg_send![&*center, addObserver: &*this, selector: sel!(willFinishLaunching:), name: name, object: std::ptr::null::<AnyObject>()];
+        // Needed until the app ends.
+        std::mem::forget(this);
+    }
+}
+
+/// Makes this the app for magnet links and .torrent files.
+pub fn default_app() -> Result<(), String> {
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        fn LSSetDefaultHandlerForURLScheme(scheme: *const AnyObject, app: *const AnyObject) -> i32;
+        fn LSSetDefaultRoleHandlerForContentType(kind: *const AnyObject, role: u32, app: *const AnyObject) -> i32;
+    }
+    // SAFETY: NSString and CFString are the same type for the system; the strings live long enough.
+    let results = unsafe {
+        let text = |s: &std::ffi::CStr| -> Retained<AnyObject> { msg_send![class!(NSString), stringWithUTF8String: s.as_ptr()] };
+        let app = text(&std::ffi::CString::new(crate::platform::MAC_BUNDLE_ID).unwrap());
+        [LSSetDefaultHandlerForURLScheme(&*text(c"magnet"), &*app), LSSetDefaultRoleHandlerForContentType(&*text(c"org.bittorrent.torrent"), u32::MAX, &*app)]
+    };
+    match results.iter().find(|r| **r != 0) {
+        None => Ok(()),
+        Some(code) => Err(format!("macOS refused it (error {code}); is the app in the Applications folder?")),
+    }
+}
+
 impl ReopenHandler {
     /// Handles the Apple event 'aevt' / 'rapp' (reopen application).
     fn install(mtm: MainThreadMarker) -> Retained<Self> {

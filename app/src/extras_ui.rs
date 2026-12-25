@@ -219,7 +219,9 @@ impl App {
                 ui.set_max_width(460.0);
                 ui.label(RichText::new(question).color(TEXT()));
                 ui.label(
-                    RichText::new(if unfinished > 0 {
+                    RichText::new(if self.torrent_ui.delete_files {
+                        "The downloads stop, and their files are deleted from the disk. Other files in those folders stay."
+                    } else if unfinished > 0 {
                         "Unfinished downloads stop and their part files are deleted. Files that are already complete stay on disk."
                     } else {
                         "The files stay on disk; they are only removed from the list."
@@ -227,14 +229,20 @@ impl App {
                     .size(11.5)
                     .color(DIM()),
                 );
+                if unfinished < count {
+                    ui.add_space(6.0);
+                    check_box(ui, &mut self.torrent_ui.delete_files, "Also delete the downloaded files (cannot be undone)");
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if action_button(ui, "Remove", true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         self.confirm_remove.clear();
-                        self.remove(&ids);
+                        let delete = std::mem::take(&mut self.torrent_ui.delete_files);
+                        self.remove(&ids, delete);
                     }
                     if action_button(ui, "Cancel", false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         self.confirm_remove.clear();
+                        self.torrent_ui.delete_files = false;
                     }
                 });
             });
@@ -243,13 +251,13 @@ impl App {
     /// 0.2.1 empty state: "Paste URL from clipboard".
     pub(crate) fn paste_from_clipboard(&mut self) {
         let text = read_clipboard_text().unwrap_or_default();
-        let url = text.lines().map(str::trim).find(|l| l.starts_with("http://") || l.starts_with("https://")).map(str::to_string);
+        let url = text.lines().map(str::trim).find(|l| l.starts_with("http://") || l.starts_with("https://") || l.starts_with("magnet:?")).map(str::to_string);
         match url {
             Some(url) => {
                 self.url = url;
                 self.add();
             }
-            None => self.status = "The clipboard does not contain an http(s) link. Copy a download link first.".into(),
+            None => self.status = "There is no download or magnet link on the clipboard. Copy one first.".into(),
         }
     }
 

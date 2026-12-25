@@ -41,6 +41,19 @@ struct Saved {
     /// Checksum that the finished file must have.
     #[serde(default)]
     sha256: String,
+    /// 0.6.0
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    torrent: Option<SavedTorrent>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedTorrent {
+    hash: String,
+    files: Vec<torrents::TorrentFile>,
+    chosen: Vec<usize>,
+    single: bool,
+    uploaded: u64,
+    sharing: bool,
 }
 
 fn saved(job: &Job) -> Saved {
@@ -65,17 +78,38 @@ fn saved(job: &Job) -> Saved {
         error: job.error().filter(|e| !e.is_empty()).map(|e| pimlog::scrub_with(&e, &pimlog::secrets_of(&job.headers))),
         refused: job.refused.load(Ordering::Relaxed),
         sha256: job.expected(),
+        torrent: job.torrent.as_ref().map(|t| SavedTorrent {
+            hash: t.hash.clone(),
+            files: t.files.clone(),
+            chosen: t.chosen.clone(),
+            single: t.single,
+            uploaded: t.uploaded.load(Ordering::Relaxed),
+            sharing: t.is_sharing(),
+        }),
     }
 }
 
 fn restored(saved: Saved) -> Option<Job> {
     // The folder name and the file name are used as they are: accept nothing with a path in it.
     let plain = |text: &str| !text.is_empty() && !text.contains(['/', '\\']) && text != "." && text != "..";
-    if !plain(&saved.uuid) || !plain(&saved.name) || !(saved.url.starts_with("http://") || saved.url.starts_with("https://")) {
+    let link = if saved.torrent.is_some() { saved.url.starts_with("magnet:") } else { saved.url.starts_with("http://") || saved.url.starts_with("https://") };
+    if !plain(&saved.uuid) || !plain(&saved.name) || !link {
         return None;
+    }
+    if let Some(t) = &saved.torrent {
+        // The same for every path in a torrent.
+        if t.files.iter().any(|f| !f.path.split('/').all(plain)) || t.chosen.iter().any(|i| *i >= t.files.len()) {
+            return None;
+        }
     }
     let mut job = Job::new(saved.url, saved.folder, saved.name, saved.connections, saved.headers, saved.stream, saved.ytdlp, saved.quality);
     job.uuid = saved.uuid;
+    let share = saved.torrent.as_ref().is_some_and(|t| t.sharing);
+    job.torrent = saved.torrent.map(|t| {
+        let torrent = torrents::Torrent::new(t.hash, t.files, t.chosen, t.single);
+        torrent.uploaded.store(t.uploaded, Ordering::Relaxed);
+        std::sync::Arc::new(torrent)
+    });
     job.total.store(saved.total, Ordering::Relaxed);
     job.done.store(saved.done, Ordering::Relaxed);
     job.refused.store(saved.refused, Ordering::Relaxed);
@@ -85,7 +119,7 @@ fn restored(saved: Saved) -> Option<Job> {
         "error" => Status::Error,
         _ => Status::Paused,
     };
-    if status != Status::Done && !job.stream {
+    if status != Status::Done && !job.stream && job.torrent.is_none() {
         // What is really on disk, also after a crash.
         let (have, total) = download::on_disk(&job);
         job.done.store(have, Ordering::Relaxed);
@@ -95,6 +129,13 @@ fn restored(saved: Saved) -> Option<Job> {
         job.set_error(error);
     }
     job.set_status(status);
+    if job.torrent.is_some() && status == Status::Done {
+        if share && torrents::settings().share == torrents::Share::KeepSharing {
+            torrents::share(&job);
+        } else {
+            download::remove_work_dir(&job);
+        }
+    }
     Some(job)
 }
 
@@ -121,6 +162,7 @@ fn fingerprint(jobs: &[Job]) -> u64 {
     let mut hash = DefaultHasher::new();
     for job in jobs {
         (&job.uuid, &job.url, job.status() as u8, job.total.load(Ordering::Relaxed), job.expected()).hash(&mut hash);
+        job.torrent.as_ref().map(|t| (t.is_sharing(), &t.chosen, t.uploaded.load(Ordering::Relaxed) >> 26)).hash(&mut hash);
     }
     hash.finish()
 }

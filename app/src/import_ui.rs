@@ -10,9 +10,9 @@ pub(crate) fn find_links(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for word in text.split(|c: char| c.is_whitespace() || "<>\"'`".contains(c)) {
         let lower = word.to_ascii_lowercase();
-        let Some(start) = ["http://", "https://"].iter().filter_map(|p| lower.find(p)).min() else { continue };
+        let Some(start) = ["http://", "https://", "magnet:?"].iter().filter_map(|p| lower.find(p)).min() else { continue };
         let link = word[start..].trim_end_matches([',', ';', ')', ']', '}']);
-        if reqwest::Url::parse(link).is_ok_and(|u| u.host_str().is_some()) && !found.iter().any(|f| f == link) {
+        if reqwest::Url::parse(link).is_ok_and(|u| u.host_str().is_some() || u.scheme() == "magnet") && !found.iter().any(|f| f == link) {
             found.push(link.to_string());
         }
     }
@@ -50,7 +50,10 @@ impl App {
                     let new = links.len() - known;
                     add = ui.add_enabled_ui(new > 0, |ui| action_button(ui, &format!("Add {new} download(s)"), true)).inner.clicked();
                     if action_button(ui, "Open text file\u{2026}", false).clicked() {
-                        if let Some(path) = rfd::FileDialog::new().add_filter("Text", &["txt", "csv", "html", "htm", "md"]).add_filter("All files", &["*"]).pick_file() {
+                        self.browse(files_ui::Purpose::LinkList);
+                    }
+                    if let Some(path) = self.browser.picked_list.take() {
+                        {
                             match fs::File::open(&path).and_then(|f| {
                                 let mut bytes = Vec::new();
                                 f.take(4 * 1024 * 1024).read_to_end(&mut bytes).map(|_| bytes)
@@ -126,5 +129,6 @@ mod tests {
         let text = "See https://a.example/x.zip, (http://b.example/y?z=1) and\r\nhttps://a.example/x.zip\n<a href=\"https://c.example/d.iso\">d</a>\nftp://no.example/f https:// plain";
         assert_eq!(super::find_links(text), ["https://a.example/x.zip", "http://b.example/y?z=1", "https://c.example/d.iso"]);
         assert!(super::find_links("").is_empty());
+        assert_eq!(super::find_links("<a href=\"magnet:?xt=urn:btih:00\">x</a>"), ["magnet:?xt=urn:btih:00"]);
     }
 }
