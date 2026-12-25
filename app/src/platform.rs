@@ -18,11 +18,35 @@ pub fn open_path(path: &Path) {
     #[cfg(windows)]
     let result = Command::new("explorer").arg(path).spawn();
     #[cfg(not(windows))]
-    let result = Command::new(OPENER).arg(path).spawn();
+    let result = {
+        // 0.6.0: without a desktop the browser of the app shows the folder.
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            // Without a file manager xdg-open gives a folder to the web browser.
+            #[cfg(target_os = "linux")]
+            if path.is_dir() {
+                let manager = Command::new("xdg-mime").args(["query", "default", "inode/directory"]).output();
+                if !manager.is_ok_and(|o| !o.stdout.trim_ascii().is_empty()) {
+                    *NOT_OPENED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+                    return;
+                }
+            }
+            let asked = std::time::Instant::now();
+            let done = Command::new(OPENER).arg(&path).stderr(std::process::Stdio::null()).status();
+            if !done.as_ref().is_ok_and(|s| s.success()) && asked.elapsed().as_secs() < 5 {
+                crate::pimlog::warn(format!("No app of the system opened {}: {done:?}", path.display()));
+                *NOT_OPENED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+            }
+        });
+        Ok::<(), std::io::Error>(())
+    };
     if let Err(error) = result {
         crate::pimlog::warn(format!("Could not open {}: {error}", path.display()));
     }
 }
+
+/// A file or folder that no app of the system could open.
+pub static NOT_OPENED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 /// Show a file in its folder (Explorer /select on Windows; the file manager on Linux).
 pub fn open_folder_select(path: &Path) {

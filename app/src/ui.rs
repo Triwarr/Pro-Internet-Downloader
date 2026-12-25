@@ -46,6 +46,7 @@ impl App {
                             (SettingsTab::Connection, "Connection", Icon::Down),
                             (SettingsTab::Scheduler, "Scheduler", Icon::Clock),
                             (SettingsTab::Streams, "Streams", Icon::Wave),
+                            (SettingsTab::Torrents, "Torrents", Icon::Magnet),
                             (SettingsTab::Firefox, "Browser bridge", Icon::Plug),
                             (SettingsTab::About, "About", Icon::Info),
                         ] {
@@ -78,13 +79,15 @@ impl App {
                                             }
                                         }
                                         if action_button(ui, "Browse", false).clicked() {
-                                            if let Some(folder) = rfd::FileDialog::new().set_directory(&self.folder).pick_folder() {
-                                                self.folder = folder;
-                                                self.folder_text = self.folder.display().to_string();
-                                                self.save_config();
-                                            }
+                                            self.browse(files_ui::Purpose::DownloadFolder);
                                         }
                                     });
+                                    ui.add_space(4.0);
+                                    let mut own = self.browser.own;
+                                    if check_box(ui, &mut own, "Use the file browser of this app").on_hover_text("Off: the window of the system. The app's own browser always works, also without a desktop environment.").changed() {
+                                        self.browser.own = own;
+                                        self.save_config();
+                                    }
                                     ui.add_space(8.0);
                                     if check_box(ui, &mut self.auto_start, "Start queued downloads automatically").changed() {
                                         self.save_config();
@@ -288,6 +291,7 @@ impl App {
                                     ui.add_space(6.0);
                                     ui.label(RichText::new("Streams are remuxed with ffmpeg -c copy. DRM (Widevine, PlayReady, FairPlay) is not supported.").color(DIM()));
                                 }
+                                SettingsTab::Torrents => self.torrent_options(ui),
                                 SettingsTab::Firefox => {
                                     section_header(ui, "Browser bridge", "Send downloads from Firefox or a Chromium browser (Chrome, Edge, Brave).");
                                     ui.horizontal(|ui| {
@@ -395,7 +399,7 @@ impl App {
 
     /// Matches the category and every word in the search box (name, address or status).
     fn visible(&self, job: &Job) -> bool {
-        self.in_category(job) && matches_search(&self.search, &job.name, &job.url, job.status().label())
+        self.in_tab(job) && self.in_category(job) && matches_search(&self.search, &job.name, &job.url, job.status().label())
     }
 
     fn in_category(&self, job: &Job) -> bool {
@@ -405,11 +409,17 @@ impl App {
             Filter::Finished => job.status() == Status::Done,
             Filter::Errors => job.status() == Status::Error,
             Filter::Streams => job.stream,
+            Filter::Sharing => job.torrent.as_ref().is_some_and(|t| t.is_sharing()),
         }
     }
 
+    /// 0.6.0: the buttons work on the list that is shown.
+    pub(crate) fn in_tab(&self, job: &Job) -> bool {
+        job.torrent.is_some() == (self.tab == Tab::Torrents)
+    }
+
     fn start_all(&self) {
-        for job in &self.jobs {
+        for job in self.jobs.iter().filter(|j| self.in_tab(j)) {
             if matches!(job.status(), Status::Paused | Status::Error | Status::Queued) {
                 start(job);
             }
@@ -417,7 +427,7 @@ impl App {
     }
 
     fn stop_all(&self) {
-        for job in &self.jobs {
+        for job in self.jobs.iter().filter(|j| self.in_tab(j)) {
             if job.status() == Status::Downloading {
                 job.pause();
             }
@@ -425,14 +435,15 @@ impl App {
     }
 
     fn clear_finished(&mut self) {
-        self.jobs.retain(|job| job.status() != Status::Done);
+        let done: Vec<u64> = self.jobs.iter().filter(|j| self.in_tab(j) && j.status() == Status::Done && !j.torrent.as_ref().is_some_and(|t| t.is_sharing())).map(|j| j.id).collect();
+        self.remove(&done, false);
     }
 
     /// Removes every download that ended with an error from the list, including its leftover
     /// partial data (`.<name>.rdm`). Files that were already complete are never touched.
     fn clear_failed(&mut self) {
-        let failed: Vec<u64> = self.jobs.iter().filter(|job| job.status() == Status::Error).map(|job| job.id).collect();
-        self.remove(&failed);
+        let failed: Vec<u64> = self.jobs.iter().filter(|job| self.in_tab(job) && job.status() == Status::Error).map(|job| job.id).collect();
+        self.remove(&failed, false);
     }
 
     /// Downloads > "Clear finished and failed": both of the above in one click.
@@ -454,6 +465,10 @@ impl App {
                         ui.memory_mut(|m| m.request_focus(egui::Id::unique("pim_url")));
                         ui.close();
                     }
+                    if ui.button("Open torrent file\u{2026}").clicked() {
+                        self.browse(files_ui::Purpose::Torrent);
+                        ui.close();
+                    }
                     if ui.button("Import links\u{2026}").clicked() {
                         self.import = Some(String::new());
                         ui.close();
@@ -468,7 +483,7 @@ impl App {
                         ui.close();
                     }
                 });
-                ui.menu_button(RichText::new("Downloads").color(TEXT()), |ui| {
+                ui.menu_button(RichText::new(if self.tab == Tab::Torrents { "Torrents" } else { "Downloads" }).color(TEXT()), |ui| {
                     if ui.button("Start all").clicked() {
                         self.start_all();
                         ui.close();
@@ -478,8 +493,8 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
-                    let done = self.jobs.iter().filter(|j| j.status() == Status::Done).count();
-                    let failed = self.jobs.iter().filter(|j| j.status() == Status::Error).count();
+                    let done = self.jobs.iter().filter(|j| self.in_tab(j) && j.status() == Status::Done).count();
+                    let failed = self.jobs.iter().filter(|j| self.in_tab(j) && j.status() == Status::Error).count();
                     if ui.add_enabled(done > 0, egui::Button::new(format!("Clear finished ({done})"))).clicked() {
                         self.clear_finished();
                         ui.close();
@@ -500,6 +515,17 @@ impl App {
                     });
                 });
                 ui.menu_button(RichText::new("View").color(TEXT()), |ui| {
+                    for (tab, label) in [(Tab::Downloads, "Downloads"), (Tab::Torrents, "Torrents")] {
+                        if ui.radio(self.tab == tab, label).clicked() {
+                            self.show_tab(tab);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("File browser").clicked() {
+                        self.browse(files_ui::Purpose::Look);
+                        ui.close();
+                    }
                     if ui.button("Options").clicked() {
                         self.settings_open = true;
                         ui.close();
@@ -571,6 +597,7 @@ impl App {
             let selected: Vec<(u64, Status)> = self.jobs.iter().filter(|j| self.selection.contains(&j.id)).map(|j| (j.id, j.status())).collect();
             let can_resume = selected.iter().any(|(_, s)| matches!(s, Status::Paused | Status::Error | Status::Queued));
             let can_pause = selected.iter().any(|(_, s)| *s == Status::Downloading);
+            let any = self.jobs.iter().any(|j| self.in_tab(j));
             egui::Frame::new()
                 .fill(alpha(CARD(), 230))
                 .stroke(Stroke::new(1.0, CARD_BORDER()))
@@ -581,7 +608,11 @@ impl App {
                     egui::ScrollArea::horizontal().id_salt("toolbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            if tool_tile(ui, Icon::Add, "Add URL", true, true, "Add the URL from the address field") {
+                            if self.tab == Tab::Torrents {
+                                if tool_tile(ui, Icon::Add, "Add torrent", true, true, "Add the magnet link from the address field, or open a torrent file") {
+                                    self.add_torrent_clicked();
+                                }
+                            } else if tool_tile(ui, Icon::Add, "Add URL", true, true, "Add the URL from the address field") {
                                 if self.url.trim().is_empty() {
                                     ui.memory_mut(|m| m.request_focus(egui::Id::unique("pim_url")));
                                     self.status = "Paste or type a download link in the URL field.".into();
@@ -600,13 +631,13 @@ impl App {
                                 actions.push((0, "bulk-remove"));
                             }
                             tool_divider(ui);
-                            if tool_tile(ui, Icon::StartAll, "Start all", !self.jobs.is_empty(), false, "Start all paused, queued and failed downloads") {
+                            if tool_tile(ui, Icon::StartAll, "Start all", any, false, "Start all paused, queued and failed downloads") {
                                 self.start_all();
                             }
-                            if tool_tile(ui, Icon::StopAll, "Stop all", !self.jobs.is_empty(), false, "Pause every active download") {
+                            if tool_tile(ui, Icon::StopAll, "Stop all", any, false, "Pause every active download") {
                                 self.stop_all();
                             }
-                            if tool_tile(ui, Icon::Sweep, "Clear done", !self.jobs.is_empty(), false, "Remove finished and failed downloads from the list") {
+                            if tool_tile(ui, Icon::Sweep, "Clear done", any, false, "Remove finished and failed downloads from the list") {
                                 self.clear_finished_and_failed();
                             }
                             tool_divider(ui);
@@ -622,6 +653,8 @@ impl App {
                 });
             ui.add_space(6.0);
             green_rule(ui);
+            ui.add_space(4.0);
+            self.tab_row(ui);
         });
     }
 
@@ -642,7 +675,11 @@ impl App {
                         let merging = running.iter().filter(|j| j.ytdlp && j.post_processing()).count();
                         ui.add_space(14.0);
                         // 0.5.0: the number of active downloads is only in the pill at the top right.
+                        let up: u64 = self.jobs.iter().filter_map(|j| j.torrent.as_ref()).map(|t| t.up_speed.load(Ordering::Relaxed)).sum();
                         let mut text = format!("{}/s", human(total as u64));
+                        if up > 0 {
+                            text = format!("\u{2193} {text}   \u{2191} {}/s", human(up));
+                        }
                         if merging > 0 {
                             text.push_str(&format!(" \u{00b7} {merging} merging"));
                         }
@@ -650,7 +687,7 @@ impl App {
                     }
                     if self.after_queue() != crate::power::After::Nothing {
                         ui.add_space(14.0);
-                        let text = RichText::new(format!("When finished: {}  \u{2716}", self.after_queue().label().to_lowercase())).size(12.0).family(semibold()).color(WARN());
+                        let text = RichText::new(format!("When finished: {}  \u{00d7}", self.after_queue().label().to_lowercase())).size(12.0).family(semibold()).color(WARN());
                         if ui.add(egui::Button::new(text).frame(false)).on_hover_text("Click to turn this off").clicked() {
                             self.set_after_queue(crate::power::After::Nothing);
                         }
@@ -661,12 +698,14 @@ impl App {
     }
 
     fn categories(&mut self, root: &mut egui::Ui) {
+        let torrents = self.tab == Tab::Torrents;
+        let mine = || self.jobs.iter().filter(|j| self.in_tab(j));
         let counts = [
-            self.jobs.len(),
-            self.jobs.iter().filter(|j| matches!(j.status(), Status::Downloading | Status::Queued | Status::Paused)).count(),
-            self.jobs.iter().filter(|j| j.status() == Status::Done).count(),
-            self.jobs.iter().filter(|j| j.status() == Status::Error).count(),
-            self.jobs.iter().filter(|j| j.stream).count(),
+            mine().count(),
+            mine().filter(|j| matches!(j.status(), Status::Downloading | Status::Queued | Status::Paused)).count(),
+            mine().filter(|j| j.status() == Status::Done).count(),
+            mine().filter(|j| j.status() == Status::Error).count(),
+            mine().filter(|j| if torrents { j.torrent.as_ref().is_some_and(|t| t.is_sharing()) } else { j.stream }).count(),
         ];
         let frame = egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 16, right: 0, top: 12, bottom: 12 });
         egui::Panel::left("cats").resizable(false).exact_size(232.0).show_separator_line(false).frame(frame).show(root, |ui| {
@@ -675,14 +714,14 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 ui.label(RichText::new("CATEGORIES").family(semibold()).size(11.0).color(ACCENT()));
                 ui.add_space(4.0);
-                if category_row(ui, Icon::Tray, "All Downloads", counts[0], self.filter == Filter::All, 0.0, None) {
+                if category_row(ui, Icon::Tray, if torrents { "All Torrents" } else { "All Downloads" }, counts[0], self.filter == Filter::All, 0.0, None) {
                     self.filter = Filter::All;
                 }
                 let children = [
                     (Icon::Down, "Unfinished", Filter::Active, counts[1]),
                     (Icon::Check, "Finished", Filter::Finished, counts[2]),
                     (Icon::Alert, "Errors", Filter::Errors, counts[3]),
-                    (Icon::Wave, "Streams", Filter::Streams, counts[4]),
+                    if torrents { (Icon::Up, "Sharing", Filter::Sharing, counts[4]) } else { (Icon::Wave, "Streams", Filter::Streams, counts[4]) },
                 ];
                 for (n, (kind, label, filter, count)) in children.into_iter().enumerate() {
                     if category_row(ui, kind, label, count, self.filter == filter, 26.0, Some(n == 3)) {
@@ -702,7 +741,7 @@ impl App {
                     Some((_, browser)) => ui.label(RichText::new(format!("\u{25cf} Connected ({browser})")).size(11.5).color(OK())),
                     None => ui.label(RichText::new("\u{25cb} Not connected").size(11.5).color(DIM())),
                 };
-                ui.label(RichText::new("Downloads from the Firefox or Chromium extension arrive here with cookies, Referer and User-Agent.").size(11.0).color(DIM()));
+                ui.label(RichText::new(if torrents { "Magnet links from the Firefox or Chromium extension arrive here." } else { "Downloads from the Firefox or Chromium extension arrive here with cookies, Referer and User-Agent." }).size(11.0).color(DIM()));
                 if action_button(ui, "Bridge settings", false).clicked() {
                     self.settings_tab = SettingsTab::Firefox;
                     self.settings_open = true;
@@ -714,6 +753,10 @@ impl App {
     fn address_card(&mut self, ui: &mut egui::Ui) {
         card().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if self.tab == Tab::Torrents {
+                self.torrent_address(ui);
+                return;
+            }
             egui::Grid::new("address").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 field_label(ui, "URL");
                 ui.horizontal(|ui| {
@@ -738,11 +781,7 @@ impl App {
                         }
                     }
                     if ui.add_sized([92.0, 30.0], button_widget("Browse", false, 13.0)).clicked() {
-                        if let Some(folder) = rfd::FileDialog::new().set_directory(&self.folder).pick_folder() {
-                            self.folder = folder;
-                            self.folder_text = self.folder.display().to_string();
-                            self.save_config();
-                        }
+                        self.browse(files_ui::Purpose::DownloadFolder);
                     }
                     ui.add_space(6.0);
                     field_label(ui, "Connections");
@@ -760,7 +799,8 @@ impl App {
         let shown = visible.len();
         // Only rows that can be seen are selected, so an action never touches a hidden download.
         self.selection.retain(|id| visible.contains(id));
-        let total = self.jobs.len();
+        let torrents = self.tab == Tab::Torrents;
+        let total = self.jobs.iter().filter(|j| self.in_tab(j)).count();
         // 0.2.1: the card gets exactly the remaining height (margins + border included), so the
         // last row is never cut off; the list scrolls inside it with a visible scroll bar.
         let card_h = (ui.available_height() - 2.0).max(140.0);
@@ -770,7 +810,7 @@ impl App {
             ui.set_min_height(inner_h);
             ui.set_max_height(inner_h);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Downloads").family(semibold()).size(15.0).color(TEXT()));
+                ui.label(RichText::new(if torrents { "Torrents" } else { "Downloads" }).family(semibold()).size(15.0).color(TEXT()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(format!("{shown} / {total} shown")).size(11.5).color(DIM()));
                     ui.add_space(4.0);
@@ -782,7 +822,11 @@ impl App {
             }
             ui.add_space(2.0);
             // columns: name (flex), size, status, time left, transfer rate, actions
-            const FIXED: [f32; 5] = [150.0, 178.0, 92.0, 108.0, 144.0];
+            // 0.6.0, torrents: name, size, status, peers, time left, down, up, actions
+            #[allow(non_snake_case)]
+            let FIXED: &[f32] = if torrents { &[116.0, 146.0, 54.0, 78.0, 84.0, 84.0, 108.0] } else { &[150.0, 178.0, 92.0, 108.0, 144.0] };
+            let titles: &[&str] = if torrents { &["Name", "Size", "Status", "Peers", "Time left", "Down", "Up", "Actions"] } else { &["File name", "Size", "Status", "Time left", "Transfer rate", "Actions"] };
+            let (time, rate, act) = if torrents { (4, 5, 7) } else { (3, 4, 5) };
             let scroll_h = ui.available_height().max(60.0);
             egui::ScrollArea::both().id_salt("downloads").auto_shrink([false, false]).max_height(scroll_h).show(ui, |ui| {
                 let full = ui.available_width().max(170.0 + FIXED.iter().sum::<f32>());
@@ -797,7 +841,7 @@ impl App {
                 let (hrect, _) = ui.allocate_exact_size(vec2(full, 28.0), Sense::hover());
                 ui.painter().rect_filled(hrect, 9.0, alpha(FIELD(), 240));
                 ui.painter().rect_stroke(hrect, 9.0, Stroke::new(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
-                for (i, title) in ["File name", "Size", "Status", "Time left", "Transfer rate", "Actions"].iter().enumerate() {
+                for (i, title) in titles.iter().enumerate() {
                     let x = hrect.left() + xs[i] + if i == 0 { 40.0 } else { 10.0 };
                     let g = ui.painter().layout_no_wrap(title.to_string(), egui::FontId::new(11.5, semibold()), DIM());
                     ui.painter().galley(pos2(x, hrect.center().y - g.size().y / 2.0), g, DIM());
@@ -806,7 +850,9 @@ impl App {
                     }
                 }
                 ui.add_space(2.0);
-                if self.jobs.is_empty() {
+                if total == 0 && torrents {
+                    self.no_torrents(ui);
+                } else if total == 0 {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -834,7 +880,7 @@ impl App {
                 } else if shown == 0 {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new(if self.search.trim().is_empty() { "Nothing in this category." } else { "No download matches your search." }).color(DIM()));
+                        ui.label(RichText::new(if self.search.trim().is_empty() { "Nothing in this category." } else { "Nothing matches your search." }).color(DIM()));
                         if !self.search.trim().is_empty() && action_button(ui, "Clear search", false).clicked() {
                             actions.push((0, "clear-search"));
                         }
@@ -867,7 +913,7 @@ impl App {
                     }
                     let col = |i: usize| rect.left() + xs[i];
                     let cy = rect.center().y;
-                    let tag = if job.ytdlp { Some("YT") } else if job.stream { Some("HLS") } else { None };
+                    let tag = if torrents { Some("TORRENT") } else if job.ytdlp { Some("YT") } else if job.stream { Some("HLS") } else { None };
                     file_icon(ui.painter(), Rect::from_center_size(pos2(col(0) + 20.0, cy), vec2(20.0, 22.0)), &job.name, tag);
                     let (g, _) = middle_ellipsis(ui, &job.name, 13.0, TEXT(), name_w - 52.0, selected);
                     ui.painter().galley(pos2(col(0) + 40.0, cy - g.size().y / 2.0), g, TEXT());
@@ -878,7 +924,13 @@ impl App {
                     let srect = Rect::from_min_max(pos2(col(2) + 10.0, cy - 9.0), pos2(col(3) - 10.0, cy + 9.0));
                     if status == Status::Downloading {
                         let total_bytes = job.total.load(Ordering::Relaxed);
-                        if job.ytdlp {
+                        if torrents && !job.phase().is_empty() {
+                            // Checking files, looking for peers.
+                            paint_progress(ui, srect, None, "");
+                            let phase = job.phase();
+                            let g = truncated(ui, &phase, 11.5, DIM(), FIXED[2] + FIXED[3] - 14.0, false);
+                            ui.painter().galley(pos2(col(3) + 10.0, cy - g.size().y / 2.0), g, DIM());
+                        } else if job.ytdlp {
                             // 0.2.2: live yt-dlp progress; merging / starting are shown as text.
                             let phase = job.phase();
                             if job.post_processing() {
@@ -899,6 +951,10 @@ impl App {
                             let p = job.progress();
                             paint_progress(ui, srect, Some(p), &format!("{:.0}%", p * 100.0));
                         }
+                    } else if job.torrent.as_ref().is_some_and(|t| t.is_sharing()) {
+                        let g = ui.painter().layout_no_wrap("Sharing".into(), egui::FontId::proportional(11.5), INFO());
+                        let chip_rect = Rect::from_min_size(pos2(srect.left(), cy - 11.0), vec2((g.size().x + 32.0).min(srect.width()), 22.0));
+                        paint_status_chip(ui.painter(), chip_rect, INFO(), g, Icon::Up);
                     } else {
                         let c = status_color(status);
                         let text = if status == Status::Paused && job.total.load(Ordering::Relaxed) > 0 {
@@ -914,22 +970,36 @@ impl App {
                     if status == Status::Error {
                         // 0.2.2: short reason in the row (time left + transfer rate columns); full text in the tooltip and pim.log.
                         let reason = short_error.clone().unwrap_or_else(|| "Download failed".to_string());
-                        let g = truncated(ui, &reason, 12.0, ERR(), FIXED[2] + FIXED[3] - 20.0, false);
+                        let g = truncated(ui, &reason, 12.0, ERR(), xs[act] - xs[3] - 20.0, false);
                         ui.painter().galley(pos2(col(3) + 10.0, cy - g.size().y / 2.0), g, ERR());
                     } else {
                         let speed = job.speed();
                         let eta = job.eta();
-                        let (t, c) = if status == Status::Downloading && !eta.is_empty() { (eta.as_str(), TEXT()) } else { ("\u{2013}", DIM()) };
+                        if let Some(t) = &job.torrent {
+                            let cell = |i: usize, text: Option<String>, color: Color32| {
+                                let (text, color) = text.map(|t| (t, color)).unwrap_or(("\u{2013}".into(), DIM()));
+                                let g = ui.painter().layout_no_wrap(text, egui::FontId::new(12.0, semibold()), color);
+                                ui.painter().galley(pos2(col(i) + 10.0, cy - g.size().y / 2.0), g, color);
+                            };
+                            let (peers, up) = (t.peers.load(Ordering::Relaxed), t.up_speed.load(Ordering::Relaxed));
+                            if status != Status::Downloading || job.phase().is_empty() {
+                                cell(3, (peers > 0).then(|| peers.to_string()), TEXT());
+                            }
+                            cell(6, (up > 0).then(|| format!("{}/s", human(up))), INFO());
+                        }
+                        let eta = if torrents { eta.trim_end_matches(" left").to_string() } else { eta };
+                        let waiting = torrents && status == Status::Downloading && !job.phase().is_empty();
+                        let (t, c) = if waiting { ("", DIM()) } else if status == Status::Downloading && !eta.is_empty() { (eta.as_str(), TEXT()) } else { ("\u{2013}", DIM()) };
                         let g = ui.painter().layout_no_wrap(t.to_string(), egui::FontId::proportional(12.0), c);
-                        ui.painter().galley(pos2(col(3) + 10.0, cy - g.size().y / 2.0), g, c);
+                        ui.painter().galley(pos2(col(time) + 10.0, cy - g.size().y / 2.0), g, c);
                         let (t, c) = if status == Status::Downloading && speed > 0.0 { (format!("{}/s", human(speed as u64)), ACCENT()) } else { ("\u{2013}".to_string(), DIM()) };
                         let g = ui.painter().layout_no_wrap(t, egui::FontId::new(12.0, semibold()), c);
-                        ui.painter().galley(pos2(col(4) + 10.0, cy - g.size().y / 2.0), g, c);
+                        ui.painter().galley(pos2(col(rate) + 10.0, cy - g.size().y / 2.0), g, c);
                     }
                     // row actions: 0.2.1 only on the hovered or selected row; 0.2.2 failed rows always show Retry + Open log
                     if hovered || selected || status == Status::Error {
                         let id = ui.scope_id().with(("row", job.id));
-                        let mut bx = col(5) + 8.0;
+                        let mut bx = col(act) + 8.0;
                         let mut slot = || {
                             let r = Rect::from_center_size(pos2(bx + 14.0, cy), vec2(28.0, 28.0));
                             bx += 32.0;
@@ -952,6 +1022,14 @@ impl App {
                         } else if status == Status::Downloading {
                             if row_icon_button(ui, slot(), id.with("pause"), Icon::Pause, WARN(), "Pause") {
                                 actions.push((job.id, "pause"));
+                            }
+                        } else if let Some(t) = &job.torrent {
+                            if t.is_sharing() {
+                                if row_icon_button(ui, slot(), id.with("unshare"), Icon::Pause, WARN(), "Stop sharing") {
+                                    actions.push((job.id, "unshare"));
+                                }
+                            } else if row_icon_button(ui, slot(), id.with("share"), Icon::Up, TEXT(), "Share with others") {
+                                actions.push((job.id, "share"));
                             }
                         } else if row_icon_button(ui, slot(), id.with("verify"), Icon::Shield, TEXT(), "Check the SHA-256 checksum") {
                             actions.push((job.id, "verify"));
@@ -1065,7 +1143,9 @@ impl App {
                 self.status = format!("Retrying {}\u{2026}", job.name);
             }
             ("pause", Some(job)) => job.pause(),
+            ("open", Some(job)) if job.torrent.as_ref().is_some_and(|t| !t.single) => crate::platform::open_path(&job.dest.join(&job.name)),
             ("open", Some(job)) => crate::platform::open_path(&job.dest),
+            (action, Some(job)) if self.torrent_action(&job, action) => {}
             ("refresh", Some(_)) => self.begin_refresh(id),
             ("verify", Some(_)) => self.progress.show_verify(id),
             ("remove", Some(_)) => self.confirm_remove = vec![id],
@@ -1105,20 +1185,49 @@ fn row_menu(ui: &mut egui::Ui, job: &Job, many: bool, actions: &mut Vec<(u64, &'
         item(ui, true, "Remove selected\u{2026}", "bulk-remove");
         return;
     }
+    if job.torrent.is_some() {
+        crate::torrent_ui::menu(ui, job, actions);
+        return;
+    }
     item(ui, matches!(status, Status::Paused | Status::Queued), "Resume", "start");
     item(ui, status == Status::Downloading, "Pause", "pause");
     item(ui, status == Status::Error, "Retry", "retry");
     item(ui, job.can_refresh(), "Refresh download address\u{2026}", "refresh");
     item(ui, true, "SHA-256 checksum\u{2026}", "verify");
+    item(ui, true, "Show the download window", "details");
+    queue_menu(ui, job, actions);
     ui.separator();
-    if ui.button("Copy download address").clicked() {
-        ui.ctx().copy_text(job.url.clone());
-        ui.close();
-    }
+    ui.menu_button("Copy", |ui| {
+        for (label, text) in [("Name", job.name.clone()), ("Download address", job.url.clone()), ("Folder and name", job.dest.join(&job.name).display().to_string())] {
+            if ui.button(label).clicked() {
+                ui.ctx().copy_text(text);
+                ui.close();
+            }
+        }
+    });
+    let mut item = |ui: &mut egui::Ui, show: bool, label: &str, action: &'static str| {
+        if show && ui.button(label).clicked() {
+            actions.push((job.id, action));
+            ui.close();
+        }
+    };
+    item(ui, status == Status::Done, "Open file", "open-file");
     item(ui, true, "Open folder", "open");
     item(ui, status == Status::Error, "Open log", "log");
     ui.separator();
     item(ui, true, "Remove\u{2026}", "remove");
+}
+
+/// 0.6.0: the place in the queue.
+pub(crate) fn queue_menu(ui: &mut egui::Ui, job: &Job, actions: &mut Vec<(u64, &'static str)>) {
+    ui.menu_button("Move in the list", |ui| {
+        for (label, action) in [("To the top", "move-top"), ("Up", "move-up"), ("Down", "move-down"), ("To the bottom", "move-bottom")] {
+            if ui.button(label).clicked() {
+                actions.push((job.id, action));
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Every word must be in the name, in the address (without its query) or in the status.
@@ -1193,6 +1302,10 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Close-to-tray, tray Exit and --minimized (runs while hidden too).
         self.tray_logic(ctx);
+        #[cfg(target_os = "macos")]
+        for link in crate::tray::take_links() {
+            self.add_url(link, Vec::new(), None);
+        }
         self.power_step();
         self.save_queue();
         if ctx.input(|i| i.viewport().minimized == Some(true)) || crate::tray::is_hidden() {
@@ -1220,7 +1333,7 @@ impl eframe::App for App {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             ui.memory_mut(|m| m.request_focus(egui::Id::unique("pim_search")));
         }
-        if self.confirm_remove.is_empty() && !self.settings_open && self.refresh.is_none() && ui.memory(|m| m.focused().is_none()) {
+        if self.confirm_remove.is_empty() && !self.torrent_ui.is_open() && !self.browser.is_open() && !self.settings_open && self.refresh.is_none() && ui.memory(|m| m.focused().is_none()) {
             if ui.input(|i| i.key_pressed(egui::Key::Delete)) && !self.selection.is_empty() {
                 actions.push((0, "bulk-remove"));
             }
@@ -1260,6 +1373,9 @@ impl eframe::App for App {
         self.refresh_window(&ctx);
         self.power_window(&ctx);
         self.import_window(&ctx);
+        self.torrent_windows(&ctx);
+        self.file_browser(&ctx);
+        self.dropped_files(&ctx);
         // 0.3.0: standalone progress window per active download.
         self.progress_windows(&ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
@@ -1325,7 +1441,7 @@ pub(crate) fn demo_jobs(app: &mut App) {
     app.status = "Added to queue.".into();
 }
 
-fn status_color(status: Status) -> Color32 {
+pub(crate) fn status_color(status: Status) -> Color32 {
     match status {
         Status::Queued => DIM(),
         Status::Downloading => ACCENT(),

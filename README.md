@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Download manager for Windows, Linux and Mac</b><br>
-  Files, videos and streams, straight from your browser. Written in Rust.
+  Files, videos, streams and torrents, straight from your browser. Written in Rust.
 </p>
 
 <p align="center">
@@ -31,6 +31,7 @@ implementation: no code, assets or branding from IDM or any other download manag
 
 - **Grab** files, videos and streams from the page you are on, with the extension for Firefox, Chrome,
   Edge and Brave. It lists what can be downloaded, with type and quality.
+- **Torrents** have a tab of their own: magnet links and `.torrent` files, with a choice of files.
 - **Speed up**: several connections for every file, and a window that shows what each of them does.
 - **Continue** after a pause, a restart or an expired link. A new link is taken from your browser, and the
   download goes on where it stopped.
@@ -76,8 +77,16 @@ The downloads in these pictures are samples.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/screenshots/download-window.png" alt="Download window"><br><b>Download window</b>: progress, speed, time left, and what every connection is doing</td>
-    <td width="50%" valign="top"><img src="docs/screenshots/checksum.png" alt="SHA-256 check"><br><b>SHA-256 check</b>: paste the checksum from the website and see if the file is right</td>
+    <td width="50%" valign="top"><img src="docs/screenshots/torrents.png" alt="Torrents"><br><b>Torrents</b>: the second tab, with peers and the speed down and up</td>
+    <td width="50%" valign="top"><img src="docs/screenshots/torrent-add.png" alt="Add a torrent"><br><b>Add a torrent</b>: choose the files and the folder first</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/file-browser.png" alt="File browser"><br><b>File browser</b>: in the app, so it works without a desktop environment too</td>
+    <td valign="top"><img src="docs/screenshots/options-torrents.png" alt="Torrent options"><br><b>Torrent options</b>: sharing, upload speed, and which app opens magnet links</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/download-window.png" alt="Download window"><br><b>Download window</b>: progress, speed, time left, and what every connection is doing</td>
+    <td valign="top"><img src="docs/screenshots/checksum.png" alt="SHA-256 check"><br><b>SHA-256 check</b>: paste the checksum from the website and see if the file is right</td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/screenshots/refresh-address.png" alt="Expired link"><br><b>Expired link</b>: get a new one from the browser and continue where it stopped</td>
@@ -119,10 +128,19 @@ The downloads in these pictures are samples.
 - **Import links**: paste a text or open a text file, and every link in it is found
 - An existing file is never replaced: the new one is called `name (2).zip`
 
+**Torrents**
+- Magnet links and `.torrent` files, from the browser, the file manager, the command line, or dropped on the window
+- Choose the files before the download, or later; files you don't want leave nothing on the disk
+- Every part is checked. **Check files again** repairs what was damaged or deleted
+- Uploading stops when the download is finished; or keep sharing up to a ratio, or never upload
+- Limits for the speed down and up, the scheduler, and *sleep when finished* work for torrents too
+- Linux and Mac: **only use one connection**, such as a VPN; torrents stop when it is off
+- Right-click for the rest: ask for peers again, move in the list, copy the magnet link or info hash, save the `.torrent` file
+
 **Browser**
 - Extension for Firefox-based browsers (signed by Mozilla) and for Chromium-based ones
 - A globe on pages with video or audio lists the sources, with type and quality
-- Right-click a link: *Download with Pro Internet Manager*
+- Right-click a link or magnet link: *Download with Pro Internet Manager*
 - Your login for a site goes along with the download, and isn't kept afterwards
 
 **Safe files**
@@ -134,7 +152,8 @@ The downloads in these pictures are samples.
 - A window for every download: status, speed, time left and all connections. Close it, and the download goes on
 - Search by name, site or status; resume, pause, retry or remove several downloads together
 - Saved after every change: unfinished downloads come back as paused
-- Clear finished downloads, failed ones, or both
+- Clear finished downloads, failed ones, or both; delete their files too, if you tick that box
+- **File browser** in the app: open, rename and delete files, make folders, and choose where downloads go
 
 **Automatic**
 - **Scheduler**: download in a daily time window
@@ -194,6 +213,8 @@ cd ProInternetManager-VERSION-linux-x86_64
 | Folder or module | Role |
 | --- | --- |
 | `app/src/download.rs` | The download engine: connections, resuming, checking and joining the parts |
+| `app/src/torrents.rs`, `torrent_ui.rs`, `default_app.rs` | Torrents: the engine (librqbit) and its files, the tab and windows, and opening magnet links from the system |
+| `app/src/files_ui.rs` | The file browser |
 | `app/src/queue.rs`, `refresh.rs`, `verify.rs` | The saved list; new links for expired ones; SHA-256 |
 | `app/src/power.rs`, `import_ui.rs` | Sleep and shut down; importing links and the limits |
 | `app/src/main.rs`, `ui.rs`, `progress_ui.rs`, `extras_ui.rs` | The app and its state, the main window, the download window, and the Help and exit windows |
@@ -207,12 +228,16 @@ cd ProInternetManager-VERSION-linux-x86_64
 
 **A download.** Every download has a folder `.pim/<uuid>/` with one file per connection and a manifest (size, ETag, Last-Modified, ranges). Resuming uses `If-Range`, checks `Content-Range` exactly and compares the last bytes on disk with the server; if anything differs the download starts again from byte 0. The file gets its name only when every part is complete and written to the disk.
 
+**A torrent.** The engine writes to numbered files in the same `.pim/<uuid>/` folder and never sees a real name; names from a torrent are made safe first. When all chosen files are complete and checked, they get their names. `app/vendor/` has one small library of the engine with a fix for computers without IPv6.
+
 **An update.** At every start the app reads the releases of this repository and offers the newest one (tag `v<version>`) that has a file for its system. The small update files (`-patch.zip` for Windows, `-update.zip` for Linux and Mac) are installed by the app itself; without one it downloads the Setup, tar.gz or dmg. `SHA256SUMS.txt` must have a valid Ed25519 signature, see [`installer/signatures`](installer/signatures/README.md). For your own fork, set `PIM_VERSION_URL` to `https://api.github.com/repos/<owner>/<repo>/releases` and `PIM_UPDATE_KEY` to your own public key (hex) when you build.
 
 ## Known limitations
 
 - Streams (HLS and DASH) can't continue halfway: after a pause they start again.
 - Protected videos (DRM) can't be downloaded.
+- Torrents: magnet links that are only for BitTorrent v2 don't work yet, and tying torrents to one connection isn't possible on Windows.
+- The app needs a graphical screen (X11 or Wayland); it has no text-only mode.
 - The total speed limit doesn't apply to streams, and YouTube downloads take a change over at their next start.
 - Logins aren't saved. After a restart, a site that needs one may ask for a new link.
 - The builds for Windows and Mac aren't signed with a paid certificate, so both systems ask once if you trust the app.
@@ -260,6 +285,7 @@ Pro Internet Manager is free software: you can redistribute it and/or modify it 
 ## Credits
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), [FFmpeg](https://ffmpeg.org) (GPL) and [Deno](https://deno.com) (MIT) come with the app and run as separate programs.
+- Torrents work with [librqbit](https://github.com/ikatson/rqbit) (Apache 2.0).
 - The app is built with [egui](https://github.com/emilk/egui) and the other Rust crates in `app/Cargo.lock`, each under its own license.
 
 ---

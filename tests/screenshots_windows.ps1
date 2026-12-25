@@ -48,6 +48,7 @@ $shots = [ordered]@{
   'help-updates' = '--updates'; 'update-available' = '--demo-update-prompt'; 'updated' = '--demo-updated'
   'selection' = '--demo-select'; 'refresh-address' = '--demo-refresh'; 'import-links' = '--demo-import'
   'options-scheduler' = '--options=scheduler --after-queue=sleep'
+  'torrents' = '--torrents'; 'torrent-add' = '--demo-torrent=add'; 'options-torrents' = '--torrents --options=torrents'; 'file-browser' = '--demo-files'
   'download-window' = '--demo-window=progress'; 'checksum' = '--demo-window=checksum'
 }
 foreach ($name in $shots.Keys) {

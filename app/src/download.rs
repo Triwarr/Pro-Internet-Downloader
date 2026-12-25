@@ -226,9 +226,13 @@ pub(crate) static HOST_LIMIT: AtomicU64 = AtomicU64::new(0);
 /// Waits until `bytes` more fit in the speed limit. Returns false when the download was stopped.
 fn throttle(bytes: usize, stopped: &dyn Fn() -> bool) -> bool {
     static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
-    let limit = SPEED_LIMIT.load(Ordering::Relaxed);
+    let mut limit = SPEED_LIMIT.load(Ordering::Relaxed);
     if limit == 0 {
         return true;
+    }
+    // 0.6.0: running torrents get the other half.
+    if torrents::RUNNING.load(Ordering::Relaxed) > 0 {
+        limit = (limit / 2).max(1);
     }
     let until = {
         let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());

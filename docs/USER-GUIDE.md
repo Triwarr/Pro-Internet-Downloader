@@ -2,18 +2,20 @@
 
 <h1 align="center">Pro Internet Manager user guide</h1>
 
-<p align="center">For version 0.5.0 on Windows, Linux and Mac.</p>
+<p align="center">For version 0.6.0 on Windows, Linux and Mac.</p>
 
 **New here?** Install the [browser extension](#browser-extension), open a page with a file or video, and click the
 globe. That is all you need for a first download. Something not clear? Look at the [questions](#questions-and-answers).
 
 - [Add downloads](#add-downloads)
+- [Torrents and magnet links](#torrents-and-magnet-links)
 - [Browser extension](#browser-extension)
 - [Work with the list](#work-with-the-list)
 - [When a link has expired](#when-a-link-has-expired)
 - [Check a download (SHA-256)](#check-a-download-sha-256)
 - [Sleep or shut down when everything is finished](#sleep-or-shut-down-when-everything-is-finished)
 - [Limits](#limits)
+- [File browser](#file-browser)
 - [Updates](#updates)
 - [Where files are](#where-files-are)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -27,6 +29,42 @@ globe. That is all you need for a first download. Something not clear? Look at t
 
 If a file with the same name exists, the new one is called `name (2).zip`. An existing file is never replaced.
 
+## Torrents and magnet links
+
+![The Torrents tab with a list of torrents](screenshots/torrents.png)
+
+Torrents have their own tab at the top left. The buttons, the categories and the search box work on the list you are looking at.
+
+1. Paste a magnet link in the **Link** field and click **Add torrent**. For a `.torrent` file: click **Open file**, or drop the file on the window.
+2. The app gets the list of files. For a magnet link it comes from other people, which can take a minute.
+3. Choose the files and the folder, and click **Add torrent**.
+
+![The window to choose the files of a torrent](screenshots/torrent-add.png)
+
+**Good to know:** with a torrent you download from other people, and they can see your IP address. While you download, parts are also uploaded to others. That stops when the download is finished.
+
+**Open magnet links with this app:** click **Options > Torrents > Open magnet links and torrent files with this app**. After that, a click on a magnet link in your browser opens Pro Internet Manager.
+
+| Right-click a torrent | What it does |
+| --- | --- |
+| Choose files | Add files that you skipped, or leave files out |
+| Check files again | Reads everything from the disk, and downloads what is damaged or missing |
+| Ask for peers again | When a download is slow or stands still |
+| Share with others / Stop sharing | For a finished torrent |
+| Move in the list | The place in the queue |
+| Copy | Name, magnet link, info hash or folder |
+| Save the torrent file | To use it somewhere else |
+| Remove | From the list; tick the box to delete the files too |
+
+**Options > Torrents**
+
+![Options, Torrents tab](screenshots/options-torrents.png)
+
+- **Upload to others:** while downloading, keep sharing until a ratio (1 x = as much as you downloaded), or never.
+- **Limit the upload speed.** The limit for the download speed is in **Options > Connection** and counts for everything together.
+- **Let others connect through the router (UPnP):** more people can connect, so downloads can be faster.
+- **Only use this connection** (Linux and Mac): with a VPN, choose its connection, for example `tun0` or `wg0`. When the VPN is off, torrents stop with an error and nothing goes out another way.
+
 ## Browser extension
 
 ![Options, Browser bridge tab, with the steps for each browser](screenshots/options-browser-bridge.png)
@@ -37,7 +75,7 @@ With the extension you send downloads straight from the browser, together with y
 - **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser bridge** shows where it is.
 - **Safari:** there is no extension.
 
-Right-click a link and choose **Download with Pro Internet Manager**, or click the globe that appears on pages with video or audio.
+Right-click a link or magnet link and choose **Download with Pro Internet Manager**, or click the globe that appears on pages with video or audio.
 
 ## Work with the list
 
@@ -89,6 +127,14 @@ On a Mac, the first shutdown asks for permission to control System Events.
 
 - **Limit the total download speed:** for all downloads together. YouTube downloads take a change over at their next start; streams are not limited.
 - **Limit the connections per server:** for sites that refuse too many connections at once.
+
+## File browser
+
+![The file browser of the app](screenshots/file-browser.png)
+
+**View > File browser** shows your files inside the app. Double-click to open a folder or file, and right-click to rename or delete. Only empty folders can be deleted. The same browser opens for **Browse** and **Open file**; its button **System dialog** opens the window of your system instead. **Options > General** has a setting for which one you get first (on Linux the app's own, on Windows and Mac the system's).
+
+On a Linux without a file manager, **Open folder** opens this browser too.
 
 ## Updates
 
@@ -155,6 +201,13 @@ No. Copy the link and start it there.
 </details>
 
 <details>
+<summary><b>My torrent does not start. What can I do?</b></summary>
+
+It needs people who share it. Right-click it and choose **Ask for peers again**. If it keeps **Looking for peers**, probably nobody shares it now. With a VPN, check that the connection in **Options > Torrents** is on.
+
+</details>
+
+<details>
 <summary><b>Can I download a film from Netflix or another streaming service?</b></summary>
 
 No. Those videos are protected (DRM), and the app doesn't remove protection.
@@ -178,6 +231,6 @@ No. On a Mac you can use Firefox, Zen, Chrome, Edge or Brave, or paste links in 
 <details>
 <summary><b>What does the app send over the internet?</b></summary>
 
-Only what it needs: the downloads themselves, a question to GitHub for the newest version, and updates of yt-dlp. **Options > Streams** can switch the updates of yt-dlp off.
+Only what it needs: the downloads themselves, a question to GitHub for the newest version, and updates of yt-dlp. **Options > Streams** can switch the updates of yt-dlp off. Torrents also contact other people, the trackers of the torrent, and the public network that finds peers (DHT).
 
 </details>

@@ -1,12 +1,12 @@
-Pro Internet Manager 0.5.0 for Linux (x86_64) - by Triwar Design
+Pro Internet Manager 0.6.0 for Linux (x86_64) - by Triwar Design
 ================================================================
 
 Made for CachyOS / Arch with KDE Plasma. Should work on other modern x86_64
 distributions too (glibc 2.39 or newer). Tested on Ubuntu 24.04 (X11).
 
 Install (recommended, no root needed)
-  tar -xzf ProInternetManager-0.5.0-linux-x86_64.tar.gz
-  cd ProInternetManager-0.5.0-linux-x86_64
+  tar -xzf ProInternetManager-0.6.0-linux-x86_64.tar.gz
+  cd ProInternetManager-0.6.0-linux-x86_64
   ./install.sh
 Then start "Pro Internet Manager" from the application menu (or run pro-internet-manager).
 install.sh copies the app to ~/.local/opt/pro-internet-manager, adds a menu entry and an
@@ -34,6 +34,10 @@ Linux notes
   Wayland window, start it with PIM_WAYLAND=1 (closing then minimizes instead of hiding).
 - Options > General > "Start on login" writes ~/.config/autostart/pro-internet-manager.desktop.
 - "When the queue finishes" uses systemctl suspend / systemctl poweroff.
+- Magnet links and .torrent files: install.sh adds the app to the list of your desktop;
+  Options > Torrents makes it the default.
+- File browser: the app has its own (View > File browser), so no file manager is needed. The
+  app does need a graphical screen (X11 or Wayland).
 - Only one copy runs at a time; starting it again brings the running window to the front.
 
 Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)

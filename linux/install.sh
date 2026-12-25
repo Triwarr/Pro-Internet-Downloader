@@ -29,8 +29,9 @@ cat > "$APPS/pro-internet-manager.desktop" <<DESKTOP
 Type=Application
 Name=Pro Internet Manager
 GenericName=Download Manager
-Comment=Download files and videos, with browser integration
-Exec="$DEST/pro-internet-manager"
+Comment=Download files, videos and torrents, with browser integration
+Exec="$DEST/pro-internet-manager" %U
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
 Icon=pro-internet-manager
 Terminal=false
 Categories=Network;FileTransfer;

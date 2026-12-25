@@ -272,7 +272,7 @@ fn status_text(job: &Job) -> (String, Color32) {
         Status::Done => ("Complete".into(), OK()),
         Status::Error => ("Failed".into(), ERR()),
         Status::Downloading => {
-            if job.ytdlp || job.stream {
+            if job.ytdlp || job.stream || job.torrent.is_some() {
                 let phase = job.phase();
                 (if phase.is_empty() { "Receiving data\u{2026}".into() } else { phase }, INFO())
             } else if job.segments().iter().any(|s| s.state.load(Ordering::Relaxed) == SEG_RECEIVING) {
@@ -305,7 +305,7 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool
     // Header: file icon + name
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(30.0, 34.0), Sense::hover());
-        file_icon(ui.painter(), rect, &job.name, if job.ytdlp { Some("YT") } else if job.stream { Some("HLS") } else { None });
+        file_icon(ui.painter(), rect, &job.name, if job.torrent.is_some() { Some("TORRENT") } else if job.ytdlp { Some("YT") } else if job.stream { Some("HLS") } else { None });
         ui.add_space(6.0);
         let width = ui.available_width();
         let (galley, cut) = middle_ellipsis(ui, &job.name, 15.0, TEXT(), width, true);
@@ -363,6 +363,11 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool
                 info_row(ui, "Transfer rate", value(if speed > 1.0 { format!("{}/sec", human(speed as u64)) } else { "\u{2013}".into() }));
                 let eta = if status == Status::Downloading { job.eta() } else { String::new() };
                 info_row(ui, "Time left", value(if eta.is_empty() { "\u{2013}".to_string() } else { eta.trim_end_matches(" left").to_string() }));
+                if let Some(t) = &job.torrent {
+                    info_row(ui, "Peers", value(t.peers.load(Ordering::Relaxed).to_string()));
+                    info_row(ui, "Uploaded", value(format!("{}  ({}/sec)", human(t.uploaded.load(Ordering::Relaxed)), human(t.up_speed.load(Ordering::Relaxed)))));
+                    return;
+                }
                 let resume = match job.resumable.load(Ordering::Relaxed) {
                     1 => RichText::new("Yes").size(12.5).color(OK()),
                     2 => RichText::new("No").size(12.5).color(WARN()),
@@ -396,7 +401,7 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool
                 if action_button(ui, "Open folder", false).clicked() {
                     action = Some(Action::OpenFolder);
                 }
-                if action_button(ui, "Checksum", false).on_hover_text("Calculate the SHA-256 and compare it with the one on the website").clicked() {
+                if job.torrent.is_none() && action_button(ui, "Checksum", false).on_hover_text("Calculate the SHA-256 and compare it with the one on the website").clicked() {
                     *verify = !*verify;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -423,13 +428,13 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool
                 });
             }
             _ => {
-                if !segments.is_empty() {
+                if !segments.is_empty() || job.torrent.is_some() {
                     let label = if *details { "<< Hide details" } else { "Show details >>" };
                     if action_button(ui, label, false).clicked() {
                         *details = !*details;
                     }
                 }
-                if action_button(ui, "Checksum", false).on_hover_text("Paste the SHA-256 from the website; it is compared when the download is finished").clicked() {
+                if job.torrent.is_none() && action_button(ui, "Checksum", false).on_hover_text("Paste the SHA-256 from the website; it is compared when the download is finished").clicked() {
                     *verify = !*verify;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -448,6 +453,11 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool
     if *verify {
         ui.add_space(10.0);
         crate::verify::section(ui, job);
+    }
+
+    if *details && let Some(torrent) = &job.torrent {
+        ui.add_space(10.0);
+        crate::torrent_ui::file_table(ui, job, torrent);
     }
 
     // Details: connections

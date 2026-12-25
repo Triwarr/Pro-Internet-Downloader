@@ -45,7 +45,7 @@ body{width:1200px;height:600px;overflow:hidden;background:#0d0e12;font-family:In
 <div id="stage"></div><div id="strip" class="a"></div>
 <script>
 'use strict';
-const L='#7ec52b',S=[['Grab','Files, videos and streams,<br>right from your browser','#2e5ca0','#5696f0'],['Speed up','Several connections<br>for every file','#4b7a1c','#7ec52b'],['Continue','Link expired? Get a new one<br>and go on where it stopped','#b07426','#e8aa48'],['Verify','Every part is checked,<br>with SHA-256 if you like','#237a68','#38bda4'],['Organize','Search, select, schedule,<br>and sleep when finished','#6848a0','#ab7df0'],['Anywhere','Windows, Linux and Mac,<br>in four themes','#aa4052','#f06e6e']];
+const L='#7ec52b',S=[['Grab','Files, videos and torrents,<br>right from your browser','#2e5ca0','#5696f0'],['Speed up','Several connections<br>for every file','#4b7a1c','#7ec52b'],['Continue','Link expired? Get a new one<br>and go on where it stopped','#b07426','#e8aa48'],['Verify','Every part is checked,<br>with SHA-256 if you like','#237a68','#38bda4'],['Organize','Search, select, schedule,<br>and sleep when finished','#6848a0','#ab7df0'],['Anywhere','Windows, Linux and Mac,<br>in four themes','#aa4052','#f06e6e']];
 const T0=1.5,D=2.75,T1=T0+S.length*D,END=T1+2,TX=40,TW=1120,BW=TW/S.length,$=(s,e=document)=>e.querySelector(s),$$=(s,e=document)=>[...e.querySelectorAll(s)];
 const cl=x=>Math.max(0,Math.min(1,x)),pr=(t,a,d)=>cl((t-a)/d),mix=(a,b,k)=>a+(b-a)*k,out=x=>1-Math.pow(1-x,3),io=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,back=x=>{const c=1.6;return x<=0?0:x>=1?1:1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
 const rnd=n=>{const v=Math.sin(n*127.1+31.7)*43758.5453;return v-Math.floor(v)};

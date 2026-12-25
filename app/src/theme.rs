@@ -815,6 +815,8 @@ pub enum Icon {
     Link,
     Shield,
     Search,
+    Up,
+    Magnet,
 }
 
 pub fn icon(p: &egui::Painter, kind: Icon, rect: Rect, color: Color32) {
@@ -964,6 +966,21 @@ pub fn icon(p: &egui::Painter, kind: Icon, rect: Rect, color: Color32) {
             line(&[(12.0, 3.5), (19.0, 6.0), (19.0, 12.0), (16.5, 16.5), (12.0, 20.5), (7.5, 16.5), (5.0, 12.0), (5.0, 6.0), (12.0, 3.5)]);
             line(&[(8.8, 11.8), (11.2, 14.2), (15.4, 9.2)]);
         }
+        Icon::Up => {
+            line(&[(12.0, 15.5), (12.0, 4.0)]);
+            line(&[(7.5, 8.5), (12.0, 4.0), (16.5, 8.5)]);
+            line(&[(5.0, 19.5), (19.0, 19.5)]);
+        }
+        Icon::Magnet => {
+            let mut pts = vec![(9.0, 4.0), (4.5, 4.0), (4.5, 12.5)];
+            pts.extend((1..12).map(|i| std::f32::consts::PI * (1.0 - i as f32 / 12.0)).map(|a| (12.0 + 7.5 * a.cos(), 12.5 + 7.5 * a.sin())));
+            pts.extend([(19.5, 12.5), (19.5, 4.0), (15.0, 4.0), (15.0, 12.5)]);
+            pts.extend((1..8).map(|i| std::f32::consts::PI * i as f32 / 8.0).map(|a| (12.0 + 3.0 * a.cos(), 12.5 + 3.0 * a.sin())));
+            pts.extend([(9.0, 12.5), (9.0, 4.0)]);
+            line(&pts);
+            line(&[(4.5, 8.5), (9.0, 8.5)]);
+            line(&[(15.0, 8.5), (19.5, 8.5)]);
+        }
         Icon::Search => {
             p.circle_stroke(at(10.5, 10.5), 6.0 * u, st);
             line(&[(15.0, 15.0), (20.0, 20.0)]);
@@ -983,6 +1000,10 @@ pub fn icon(p: &egui::Painter, kind: Icon, rect: Rect, color: Color32) {
 /// `stream_tag`: Some("HLS") / Some("YT") for streams, None for normal files.
 pub fn file_icon(p: &egui::Painter, rect: Rect, name: &str, stream_tag: Option<&str>) {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if stream_tag == Some("TORRENT") {
+        icon(p, Icon::Magnet, rect, if ext.is_empty() { WARN() } else { ACCENT() });
+        return;
+    }
     let (color, tag) = if let Some(tag) = stream_tag {
         (if tag == "YT" { ERR() } else { ACCENT() }, tag)
     } else {

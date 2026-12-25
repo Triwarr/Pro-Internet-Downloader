@@ -209,7 +209,7 @@ internal static class Engine
     public const string IconName = "ProInternetManager.ico";
     public const string UninstallExe = "Uninstall.exe";
     public const string ListFile = "uninstall.dat";
-    public const string Version = "0.5.0";
+    public const string Version = "0.6.0";
     public const string Publisher = "Triwar Design";
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProInternetManager";
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -648,6 +648,34 @@ internal static class Engine
             {
                 string cur = run == null ? null : run.GetValue(RunValue) as string;
                 if (cur != null && cur.IndexOf(root, StringComparison.OrdinalIgnoreCase) >= 0) { run.DeleteValue(RunValue, false); log("Start with Windows removed"); }
+            }
+            // Magnet links and .torrent files, if the app was made the default for them (default_app.rs).
+            using (RegistryKey c = Registry.CurrentUser.OpenSubKey(@"Software\Classes\ProInternetManager.magnet\shell\open\command"))
+            {
+                string cmd = c == null ? null : c.GetValue(null) as string;
+                if (cmd != null && cmd.IndexOf(root, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    using (RegistryKey classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes", true))
+                    {
+                        using (RegistryKey m = classes.OpenSubKey(@"magnet\shell\open\command"))
+                        {
+                            string now = m == null ? null : m.GetValue(null) as string;
+                            if (now != null && now.IndexOf(root, StringComparison.OrdinalIgnoreCase) >= 0) classes.DeleteSubKeyTree("magnet", false);
+                        }
+                        using (RegistryKey t = classes.OpenSubKey(".torrent", true))
+                        {
+                            if (t != null && (t.GetValue(null) as string) == "ProInternetManager.torrent") t.DeleteValue("", false);
+                            using (RegistryKey w = t == null ? null : t.OpenSubKey("OpenWithProgids", true))
+                                if (w != null) w.DeleteValue("ProInternetManager.torrent", false);
+                        }
+                        classes.DeleteSubKeyTree("ProInternetManager.magnet", false);
+                        classes.DeleteSubKeyTree("ProInternetManager.torrent", false);
+                    }
+                    Registry.CurrentUser.DeleteSubKeyTree(@"Software\ProInternetManager", false);
+                    using (RegistryKey r = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications", true))
+                        if (r != null) r.DeleteValue("Pro Internet Manager", false);
+                    log("Magnet links and torrent files: no longer opened with this app");
+                }
             }
             bool ours = false;
             using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RegKey))
