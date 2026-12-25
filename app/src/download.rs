@@ -457,7 +457,7 @@ enum Run {
     Again { reason: String, single: bool },
 }
 
-/// Downloads `job` until it is done (`Status::Done`) or paused (`Status::Paused`).
+/// Downloads `job` until it is done (`Status::Done`) or stopped.
 pub(crate) fn http_download(job: &Job) -> Result<(), String> {
     let client = client()?;
     let dir = make_work_dir(job)?;
@@ -468,10 +468,8 @@ pub(crate) fn http_download(job: &Job) -> Result<(), String> {
                 job.set_status(Status::Done);
                 return Ok(());
             }
-            Run::Paused => {
-                job.set_status(Status::Paused);
-                return Ok(());
-            }
+            // `pause` has set the status. A run that was replaced by a new one must not change it.
+            Run::Paused => return Ok(()),
             Run::Again { reason, single: one } => {
                 pimlog::warn(format!("'{}' starts again from the beginning: {reason}", job.name));
                 single |= one;

@@ -46,6 +46,7 @@ pub fn open_path(path: &Path) {
 }
 
 /// A file or folder that no app of the system could open.
+#[cfg(not(windows))]
 pub static NOT_OPENED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 /// Show a file in its folder (Explorer /select on Windows; the file manager on Linux).

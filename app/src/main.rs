@@ -213,8 +213,34 @@ impl Job {
 
     /// Pauses a running (or waiting) download.
     pub(crate) fn pause(&self) {
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
         self.stop();
-        self.change_status(|now| matches!(now, Status::Downloading | Status::Queued), Status::Paused);
+        if matches!(*status, Status::Downloading | Status::Queued) {
+            *status = Status::Paused;
+        }
+    }
+
+    /// A new run: its number, or None when the download is already done. The number and the status
+    /// always change together, so a run that was replaced can never change the status any more.
+    fn begin(&self) -> Option<u64> {
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        if *status == Status::Done {
+            return None;
+        }
+        *status = Status::Downloading;
+        // An earlier run that is still ending must not go on writing next to the new one.
+        self.cancel.store(true, Ordering::SeqCst);
+        Some(self.epoch.fetch_add(1, Ordering::SeqCst) + 1)
+    }
+
+    /// Run number `epoch` failed. False: it was paused or replaced in the meantime.
+    fn fail(&self, epoch: u64) -> bool {
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        let current = self.epoch.load(Ordering::SeqCst) == epoch;
+        if current {
+            *status = Status::Error;
+        }
+        current
     }
 
     /// Folder for the parts of this download only.
@@ -475,12 +501,7 @@ fn with_headers(mut request: reqwest::blocking::RequestBuilder, headers: &[(Stri
 }
 
 fn start(job: &Job) {
-    if !job.change_status(|now| now != Status::Done, Status::Downloading) {
-        return;
-    }
-    let epoch = job.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-    // An earlier run that is still ending must not go on writing next to the new one.
-    job.cancel.store(true, Ordering::SeqCst);
+    let Some(epoch) = job.begin() else { return };
     job.refused.store(0, Ordering::Relaxed);
     *job.hash.lock().unwrap_or_else(|e| e.into_inner()) = verify::Hash::None;
     job.set_error(String::new());
@@ -513,11 +534,10 @@ fn start(job: &Job) {
         }
         job.set_segments(Vec::new());
         job.set_error(String::new());
-        job.change_status(|now| now != Status::Done, Status::Downloading);
         let started = Instant::now();
         let result = if job.torrent.is_some() { torrents::run(&job) } else if job.stream { stream_download(&job) } else { http_download(&job) };
-        drop(guard);
         ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
+        drop(guard);
         match result {
             Ok(()) => {
                 job.end_segments(SEG_STOPPED);
@@ -545,9 +565,13 @@ fn start(job: &Job) {
                     started.elapsed().as_secs_f64(),
                     pimlog::scrub_with(&error, &secrets)
                 ));
-                job.end_segments(SEG_FAILED);
-                job.set_error(error);
-                job.set_status(Status::Error);
+                // Paused or started again in the meantime: this error is not of interest any more.
+                if current() {
+                    job.set_error(error);
+                    if job.fail(epoch) {
+                        job.end_segments(SEG_FAILED);
+                    }
+                }
             }
         }
     });
@@ -770,7 +794,6 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     job.ext_speed.store(0, Ordering::Relaxed);
     job.ext_eta.store(u64::MAX, Ordering::Relaxed);
     job.set_phase("Starting\u{2026}");
-    job.set_status(Status::Downloading);
     // Pausing keeps the parts in this folder; yt-dlp continues them.
     let final_path = download::make_work_dir(job)?.join("video.mp4");
     let speed_limit = download::SPEED_LIMIT.load(Ordering::Relaxed);
@@ -857,7 +880,6 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     if cancelled {
         pimlog::info(format!("yt-dlp stopped for '{}' (paused or removed)", job.name));
         job.set_phase("");
-        job.set_status(Status::Paused);
         return Ok(());
     }
     let status = status.map_err(|e| format!("yt-dlp could not be waited for: {e}"))?;
@@ -1004,7 +1026,6 @@ fn stream_download(job: &Job) -> Result<(), String> {
     job.total.store(0, Ordering::Relaxed);
     job.done.store(0, Ordering::Relaxed);
     job.set_phase("");
-    job.set_status(Status::Downloading);
     // A stream cannot be continued: every start is a new file.
     download::remove_work_dir(job);
     let part = download::make_work_dir(job)?.join("stream.part");
@@ -1070,7 +1091,6 @@ fn stream_download(job: &Job) -> Result<(), String> {
         pimlog::info(format!("ffmpeg stopped for '{}' (paused or removed)", job.name));
         download::remove_work_dir(job);
         job.done.store(0, Ordering::Relaxed);
-        job.set_status(Status::Paused);
         return Ok(());
     }
     let status = status.map_err(|e| format!("ffmpeg could not be waited for: {e}"))?;

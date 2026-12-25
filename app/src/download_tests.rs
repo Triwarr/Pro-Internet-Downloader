@@ -329,7 +329,8 @@ fn quick_pause_and_resume() {
     start(&job);
     assert_done(&job, &body);
     assert_eq!(folder.files(), ["quick.bin"]);
-    assert_eq!(ACTIVE_DOWNLOADS.load(Ordering::SeqCst), 0);
+    // Runs that were replaced can still be on their way out.
+    wait(&job, |_| ACTIVE_DOWNLOADS.load(Ordering::SeqCst) == 0);
 }
 
 #[test]
